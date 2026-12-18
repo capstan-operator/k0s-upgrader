@@ -58,6 +58,16 @@ type PostgresStatus struct {
 }
 ```
 
+`make:resource` adds one line to `Resources` in `bootstrap/app.go`:
+
+```go
+Resources: []operator.Kind{
+    operator.KindOf(v1.GroupVersion, &v1.Postgres{}),
+},
+```
+
+A kind that a controller names and that is missing from `Resources` fails at boot, and so does `operatortest.New`. The message shows the line to add. Nothing registers itself in `init()`.
+
 - No generated deepcopy and no `+kubebuilder:` markers. A new field needs nothing else.
 - Field names come from `json` tags only. The doc comment of a field becomes its CRD description.
 - Rules go in `Rules()`. The API server enforces them and the compiler checks the field names.
@@ -176,13 +186,90 @@ A command has `Name()`, `Description()` and `Run(ctx, c *console.Console) error`
 s.Call("scan-usage", usage.Scan).Cron("*/5 * * * *").WithoutOverlapping()
 ```
 
-## 8. Style
+## 8. Expressive Go
+
+A call site reads as a sentence that states the intent. The code under it stays plain Go: no reflection of your own, no `init()`, no globals.
+
+Design from the call site. Say the behavior in one sentence, write the call you wish existed, then write the smallest code that makes it true. Read it aloud and cut every word that adds nothing.
+
+### The grammar of a handler
+
+| Part | Here | Example |
+| --- | --- | --- |
+| Subject | The result constructor | `operator.Apply(...)`, `operator.NotReady(...)`, `operator.Fail(err)` |
+| Refiners | Methods on `*operator.Result`, no side effects | `.Ready(...)`, `.Patch(...)`, `.Keep()`, `.RequeueAfter(d)` |
+| Terminal | The framework, after the handler returns | Writes, prunes, status, events |
+| Predicate | A named function or method returning `bool` | `isRunning(machine)`, `pg.Spec.HasPasswordSecret()` |
+
+A handler returns `*operator.Result`, not `error`. An error travels in the result: `operator.NotReady("Reason", err)` or `operator.Fail(err)`. A webhook returns `error`.
+
+`r` is the context. Pass `r` wherever a function needs `ctx`: `services.From(r)`, `date.Now(r)`, `client.Get(r, id)`.
+
+### Words
+
+Use each word with one meaning in the whole project.
+
+| Word | Meaning |
+| --- | --- |
+| `Owns`, `Reads`, `Watches`, `Patches` | What a controller declares |
+| `Apply`, `Patch`, `Keep` | What a result writes |
+| `Require` | Read an object, or stop as not ready |
+| `NotReady`, `Fail` | The outcome |
+| `Is`, `Has`, `Can` | Predicates |
+| `Of` | Build a value from parts: `operator.KindOf(...)` |
+| `With`, `Without` | Optional extras, test options |
+| `For` | Scope to a subject: `limits.For(plan)` |
+
+### Rules
 
 - Plain handler functions, early returns, domain names, no speculative layers.
-- Group a kind's files under `controllers/<kind>/`: `reconcile.go` first, then one file per object it builds.
+- Group a kind's files under `controllers/<kind>/`: `reconcile.go` first, then one lowercase builder per object, named after it: `statefulSet(pg)`.
+- A plain `if` before `.When`. Use `.When` and `.Scope` only to keep a chain or share a piece.
+- Read a chain to its end. `.Ready` after a result that may be `NotReady` does nothing, because `NotReady` wins. Return early instead.
+- A check used twice becomes a named predicate: `if makesOwnPassword(pg)`, not `pg.Spec.PasswordSecret == ""` in two files.
+- No magic strings. A string field with a fixed set of values gets a type, constants, predicates, and a rule built from the same constants:
+
+  ```go
+  type Direction string
+
+  const (
+      Ingress Direction = "ingress"
+      Egress  Direction = "egress"
+      Both    Direction = "both"
+  )
+
+  func (d Direction) BlocksEgress() bool { return d == Egress || d == Both }
+
+  schema.Field(&s.Direction, schema.In(Ingress, Egress, Both))
+  ```
+
+- Condition and event reasons are constants in the controller package, shared by the tests: `ReasonPaused`. One reason, one cause. Never reuse a reason the framework writes, such as `Provisioning`.
+- Declare each wire value once: Secret keys, patterns, defaults.
+- A function named like a builder (`lostError`, `waitPending`) only builds. A change to the subject gets its own name: `markLost(bucket)`.
+- No bare `bool` or `nil` arguments. Use a named function or an option: `tests.WithAPI(fake)`, not `tests.WithAPI(fake, nil)`.
+- Time comes from `date.Now(r)`, never `time.Now()`, in code that decides something. A test that sets a duration to zero to avoid the clock means the clock is not injected. Latency metrics may use the wall clock.
 - Comments only as doc comments on API types and fields. Never narrate code.
-- Lists: use the standard `slices` and `maps` packages first.
+
+### Lists and steps
+
+- Use the standard `slices`, `maps`, `cmp` and `iter` packages first. Join lists with `slices.Concat(a, b)`, compare with `slices.Equal`.
+- Pass a named function, not an inline closure, when the name says the intent: `slices.DeleteFunc(claims, isBound)`.
 - A step that can fail: a plain loop. Return `operator.Fail(err)` at the first error, or gather the errors and, when there are any, return `operator.Fail(errors.Join(errs...))`. See `reconciling.md`, "Steps that can fail".
 - A remote or paged source: an `iter.Seq2[T, error]`, read with `range`.
+
+### Clients, fakes and metrics
+
+- An API client is built once in `services.New` from `app.HTTP()`, with its base URL and token. Each method is one verb that takes `r` or `ctx`: `api.FindOrCreate(r, key, spec)`. Wire types stay private and are checked where they enter.
+- Errors from a client are typed and read with `errors.Is` and `errors.AsType`: `ErrNotFound`, `APIError.Transient()`.
+- A fake implements the small interface its consumer defines and lives next to it. A test builds it with literal data. Set failures with typed operations, not public `bool` fields or method-name strings: `fake.FailOn(api.OpGet, err)`.
+- Declare a metric at package level: `var syncs = operator.Counter(name, help, labels...)`. The declaration only describes it. Record with the context: `syncs.With(r, es.Namespace, "ok").Inc()`. Each app, and each test cluster, then keeps its own values. Never register metrics in `init()` or keep your own map of label values.
+
+### Generic methods (Go 1.27)
+
+Methods can declare type parameters, so typed getters read well: `r.Owned[appsv1.StatefulSet]()`, `r.Get[corev1.Secret](name)`. Let inference fill type arguments when an argument carries the type. Interfaces cannot have generic methods: keep interfaces small and non-generic.
+
+### Before you finish
+
 - Never write a manifest by hand to try a kind. Run `capstan apply <Kind> <name> --set field=value`: it checks the rules, applies the object and waits for `Ready`. Use `--save samples` for objects to commit. See `trying.md`.
 - After a change run `capstan fmt`, `capstan test` and `capstan build --out=deploy`. `capstan fmt` runs `go fix` and `golangci-lint` with the `.golangci.yml` of the project. CI runs the same checks, so fix every finding.
+- Read the call sites you wrote aloud. Each should name its subject, its refiners and its outcome, with no filler words.

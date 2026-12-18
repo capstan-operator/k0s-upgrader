@@ -31,6 +31,18 @@ func Postgres(modify ...func(*v1.Postgres)) *v1.Postgres {
 }
 ```
 
+Put modifiers next to the factory as named functions, so a test reads as a sentence. Never write the same inline closure in two tests.
+
+```go
+func WithStorage(size string) func(*v1.Postgres) {
+    return func(pg *v1.Postgres) { pg.Spec.Storage = resource.MustParse(size) }
+}
+
+pg := factory.Postgres(factory.WithStorage("20Gi"), factory.Paused())
+```
+
+Setup that repeats across tests becomes a helper that calls `t.Helper()`: `createExpandableClaim(cluster, "data-orders-0", "10Gi")`. Compare lists with `slices.Equal`, not index by index.
+
 ## 2. Reconcile Tests Without a Cluster
 
 Put them next to the controller in `controllers/<kind>/reconcile_test.go`.
