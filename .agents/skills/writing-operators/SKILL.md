@@ -263,6 +263,7 @@ Use each word with one meaning in the whole project.
 - Errors from a client are typed and read with `errors.Is` and `errors.AsType`: `ErrNotFound`, `APIError.Transient()`.
 - A fake implements the small interface its consumer defines and lives next to it. A test builds it with literal data. Set failures with typed operations, not public `bool` fields or method-name strings: `fake.FailOn(api.OpGet, err)`.
 - Declare a metric at package level: `var syncs = operator.Counter(name, help, labels...)`. The declaration only describes it. Record with the context: `syncs.With(r, es.Namespace, "ok").Inc()`. Each app, and each test cluster, then keeps its own values. Never register metrics in `init()` or keep your own map of label values.
+- A series stays until you remove it. When the object behind a series is gone, remove it in the finalizer with `Delete(r, labels...)`, the same values as `With`. A series shared by other objects, such as one labelled by issuer, goes only with the last of them. See `metrics.md`, "Removing a series".
 
 ### Generic methods (Go 1.27)
 
