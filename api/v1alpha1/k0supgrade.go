@@ -147,10 +147,6 @@ func (l *Limits) Rules() schema.Rules {
 	return schema.For(l, schema.Field(&l.Concurrent, schema.Default(1), schema.Min(1)))
 }
 
-func init() {
-	operator.Register(GroupVersion, &K0sUpgrade{})
-}
-
 func (k *K0sUpgrade) Rules() schema.Rules {
 	return schema.For(k,
 		schema.CEL("has(self.spec) && has(self.spec.version)", "spec.version is required"),
