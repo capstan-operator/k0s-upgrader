@@ -13,7 +13,30 @@ metadata:
   name: cluster
 spec:
   version: v1.34.3+k0s.0
+  window: {start: "03:00", duration: 2h, timeZone: Europe/Paris}
+  paused: false
+  targets:
+    workers:
+      discovery: {selector: {labels: '!node-role.kubernetes.io/control-plane'}}
+      limits: {concurrent: 1}
 ```
+
+Only `spec.version` is required. The other fields are optional. The file is `samples/k0supgrade.yaml`, and CI checks it against the CRD.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `spec.version` | none | The k0s version to run. |
+| `spec.window.start` | none | Time of day when the window opens, `HH:MM`, 24 hours. |
+| `spec.window.duration` | none | How long the window stays open, such as `2h`. Above 0 and at most `24h`. A window may cross midnight. |
+| `spec.window.timeZone` | `UTC` | IANA time zone name. |
+| `spec.paused` | `false` | When `true`, the operator creates and deletes no Plan. |
+| `spec.targets.controllers.discovery` | every controller | Which controllers to upgrade. Controllers always upgrade one at a time. |
+| `spec.targets.workers.discovery` | selector `!node-role.kubernetes.io/control-plane` | Which workers to upgrade. |
+| `spec.targets.workers.limits.concurrent` | `1` | How many workers upgrade at the same time. At least 1. |
+
+A discovery has the same shape as in the autopilot Plan. Set `static.nodes` (a list of node names) or `selector` (`labels` and `fields`), not both.
+
+Outside the window, or when paused, the operator creates and deletes no Plan. A Plan that already runs is not stopped. `Progressing` is False with reason `WaitingForWindow` or `Paused`, and `Ready` is False with the same reason. When the window is closed, the operator wakes up at the next start. An unknown time zone gives `Ready` False with reason `InvalidWindow`.
 
 `K0sUpgrade` is cluster-scoped. `kubectl get k0supgrade` shows the wanted version, the lowest version that runs, and `Ready`.
 
@@ -32,7 +55,7 @@ spec:
 | The Plan for the wanted version is in an error state | False | `PlanFailed` |
 | Otherwise | False, `Progressing` True | `Upgrading` (a Plan named `autopilot` is created) |
 
-The Plan upgrades one controller at a time, then one worker at a time. It uses the k0s release binaries for `linux-amd64` and `linux-arm64`.
+By default the Plan upgrades one controller at a time, then one worker at a time. It uses the k0s release binaries for `linux-amd64` and `linux-arm64`.
 
 A Plan in an error state is not retried. Delete the `autopilot` Plan to try again. A completed Plan, or a Plan for another version, is deleted before the new one is created.
 
@@ -84,6 +107,8 @@ capstan test
 capstan build --out=deploy
 ```
 
-After you change the API types, copy `deploy/crds` into `chart/crds`. CI fails when they differ.
+After you change the API types, copy `deploy/crds` into `chart/crds`.
+
+`scripts/check-chart.sh` runs the chart checks of CI: the CRDs in `chart/crds` equal the built ones, `helm lint --strict`, `kubeconform` on the rendered chart, and `kubeconform` on `samples/` against the CRD. It needs `helm`, `kubeconform`, `yq` and `jq`.
 
 MIT license.

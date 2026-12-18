@@ -74,11 +74,17 @@ func plan(r *operator.Request, upgrade *v1alpha1.K0sUpgrade) *operator.Result {
 		return operator.NotReady("PlanFailed", "the autopilot Plan is in state %s", state)
 	case existing != nil && planState(existing) != "Completed" && !failedPlanStates[planState(existing)]:
 		return upgrading(upgrade, operator.NotReady("Upgrading", "the autopilot Plan is in state %q", planState(existing)).RequeueAfter(poll))
-	case existing != nil:
+	}
+
+	if held := hold(r, upgrade); held != nil {
+		return held
+	}
+
+	if existing != nil {
 		return upgrading(upgrade, operator.Delete(&autopilot.Plan{Unstructured: *existing}).RequeueAfter(poll))
 	}
 
-	return upgrading(upgrade, operator.Apply(buildPlan(upgrade.Spec.Version)).NotReady("Upgrading", "the autopilot Plan %s was created", desired))
+	return upgrading(upgrade, operator.Apply(buildPlan(upgrade.Spec)).NotReady("Upgrading", "the autopilot Plan %s was created", desired))
 }
 
 func upgrading(upgrade *v1alpha1.K0sUpgrade, result *operator.Result) *operator.Result {
@@ -139,7 +145,7 @@ func lowestKubeletMinor(r *operator.Request) (*[2]int, error) {
 		}
 		v, err := parseVersion(reported)
 		if err != nil {
-			return nil, fmt.Errorf("Node %s: %w", node.Name, err)
+			return nil, fmt.Errorf("node %s: %w", node.Name, err)
 		}
 		versions = append(versions, v)
 	}

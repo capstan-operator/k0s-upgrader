@@ -40,10 +40,134 @@ spec:
           spec:
             description: K0sUpgradeSpec is the desired state of a K0sUpgrade.
             properties:
+              paused:
+                default: false
+                description: Paused stops the operator from creating or deleting an
+                  autopilot Plan. A Plan that already runs is left alone.
+                type: boolean
+              targets:
+                default:
+                  workers:
+                    limits:
+                      concurrent: 1
+                description: Targets chooses the nodes that the autopilot Plan upgrades.
+                properties:
+                  controllers:
+                    description: Controllers chooses the control plane nodes. They
+                      upgrade one at a time.
+                    properties:
+                      discovery:
+                        description: Discovery finds the nodes. Without it, the operator
+                          selects every controller.
+                        properties:
+                          selector:
+                            description: Selector matches the nodes by label or field.
+                            properties:
+                              fields:
+                                description: Fields is a field selector, such as key=value,key2=value2.
+                                type: string
+                              labels:
+                                description: Labels is a label selector, such as key=value,key2=value2.
+                                type: string
+                            type: object
+                          static:
+                            description: Static names the nodes.
+                            properties:
+                              nodes:
+                                description: Nodes are the node names.
+                                items:
+                                  type: string
+                                minItems: 1
+                                type: array
+                            required:
+                            - nodes
+                            type: object
+                        type: object
+                        x-kubernetes-validations:
+                        - message: set static or selector, not both
+                          rule: '!(has(self.static) && has(self.selector))'
+                    type: object
+                  workers:
+                    default:
+                      limits:
+                        concurrent: 1
+                    description: Workers chooses the worker nodes.
+                    properties:
+                      discovery:
+                        description: Discovery finds the nodes. Without it, the operator
+                          selects the nodes with the label selector !node-role.kubernetes.io/control-plane.
+                        properties:
+                          selector:
+                            description: Selector matches the nodes by label or field.
+                            properties:
+                              fields:
+                                description: Fields is a field selector, such as key=value,key2=value2.
+                                type: string
+                              labels:
+                                description: Labels is a label selector, such as key=value,key2=value2.
+                                type: string
+                            type: object
+                          static:
+                            description: Static names the nodes.
+                            properties:
+                              nodes:
+                                description: Nodes are the node names.
+                                items:
+                                  type: string
+                                minItems: 1
+                                type: array
+                            required:
+                            - nodes
+                            type: object
+                        type: object
+                        x-kubernetes-validations:
+                        - message: set static or selector, not both
+                          rule: '!(has(self.static) && has(self.selector))'
+                      limits:
+                        default:
+                          concurrent: 1
+                        description: Limits bounds how many workers upgrade at the
+                          same time.
+                        properties:
+                          concurrent:
+                            default: 1
+                            description: Concurrent is how many nodes upgrade at the
+                              same time.
+                            minimum: 1
+                            type: integer
+                        type: object
+                    type: object
+                type: object
               version:
                 description: Version is the k0s version to run, such as v1.34.3+k0s.0.
                 pattern: ^v\d+\.\d+\.\d+\+k0s\.\d+$
                 type: string
+              window:
+                description: Window limits when the operator may start an upgrade.
+                  A Plan that already runs is never stopped. Without a window the
+                  operator may start at any time.
+                properties:
+                  duration:
+                    description: Duration is how long the window stays open, such
+                      as 2h or 90m. It is above 0 and at most 24h.
+                    type: string
+                  start:
+                    description: Start is the time of day when the window opens, from
+                      00:00 to 23:59.
+                    pattern: ^([01][0-9]|2[0-3]):[0-5][0-9]$
+                    type: string
+                  timeZone:
+                    default: UTC
+                    description: TimeZone is an IANA time zone name, such as Europe/Paris.
+                    type: string
+                required:
+                - start
+                - duration
+                type: object
+                x-kubernetes-validations:
+                - message: duration must be above 0 and at most 24h
+                  rule: duration(self.duration) > duration('0s') && duration(self.duration)
+                    <= duration('24h')
             required:
             - version
             type: object

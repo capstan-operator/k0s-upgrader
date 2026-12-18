@@ -1,0 +1,12 @@
+apiVersion: k0s.capstan-operator.github.io/v1alpha1
+kind: K0sUpgrade
+metadata:
+  name: cluster
+spec:
+  version: v1.34.3+k0s.0
+  window: {start: "03:00", duration: 2h, timeZone: Europe/Paris}
+  paused: false
+  targets:
+    workers:
+      discovery: {selector: {labels: '!node-role.kubernetes.io/control-plane'}}
+      limits: {concurrent: 1}

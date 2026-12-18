@@ -28,7 +28,7 @@ func (p *Plan) GetObjectKind() schema.ObjectKind {
 }
 
 func (p *Plan) DeepCopyObject() runtime.Object {
-	return &Plan{Unstructured: *p.Unstructured.DeepCopy()}
+	return &Plan{Unstructured: *p.DeepCopy()}
 }
 
 func (*Plan) Scope() operator.Scope { return operator.ClusterScoped }

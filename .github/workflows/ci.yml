@@ -35,23 +35,23 @@ jobs:
       - name: Test
         run: go test ./...
 
-      - name: Check the chart CRDs match the code
-        run: |
-          go run . build --out=/tmp/deploy --image=ghcr.io/capstan-operator/k0s-upgrader:latest
-          diff -r /tmp/deploy/crds chart/crds
-
   chart:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
 
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
       - uses: azure/setup-helm@v4
 
-      - name: Lint the chart
-        run: helm lint chart
+      - name: Install kubeconform
+        run: |
+          curl -fsSL https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz | sudo tar -xz -C /usr/local/bin kubeconform
 
-      - name: Render the chart
-        run: helm template k0s-upgrader chart --namespace k0s-upgrader > /dev/null
+      - name: Check the chart and the sample
+        run: ./scripts/check-chart.sh
 
   lint:
     runs-on: ubuntu-latest
