@@ -80,8 +80,23 @@ capstan make:version v2 Postgres
 | --- | --- |
 | `api/v2/postgres.go`, `api/v2/groupversion.go` | Writes a copy of the newest version |
 | `api/v1/conversion.go` | Writes empty `ToV2` and `FromV2` |
-| `api/v1/postgres.go` | Adds `operator.Converts(ToV2, FromV2)` to `init()` |
+| `bootstrap/app.go` | Adds the v2 kind to `Resources`, and `operator.Converts(v1.ToV2, v1.FromV2)` to `Conversions` |
 | `api/v1/conversion_test.go` | Writes a round-trip test |
+
+The bootstrap lists both versions and the conversion. Nothing registers itself in `init()`:
+
+```go
+Resources: []operator.Kind{
+    operator.KindOf(v1.GroupVersion, &v1.Postgres{}),
+    operator.KindOf(v2.GroupVersion, &v2.Postgres{}),
+},
+
+Conversions: []operator.Conversion{
+    operator.Converts(v1.ToV2, v1.FromV2),
+},
+```
+
+A conversion that names a kind outside `Resources` stops the operator at start, and so does a kind with two versions and no conversion.
 
 `v2` becomes the stored version and the hub. Older versions convert only to the hub. Fill in only what you changed:
 
