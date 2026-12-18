@@ -94,7 +94,7 @@ func (s *PostgresSpec) Rules() schema.Rules {
 `controllers/controllers.go` lists everything the operator does.
 
 ```go
-func Controllers(c *operator.Router, cfg *operator.Config) {
+func All(c *operator.Router, cfg *operator.Config) {
     c.Reconcile(postgres.Reconcile).
         Owns[appsv1.StatefulSet]().
         Owns[corev1.Service]().
@@ -137,7 +137,7 @@ func Reconcile(r *operator.Request, pg *v1.Postgres) *operator.Result {
 | Read other objects | `r.Get[T](name)`, `r.List[T](labels)`, `r.Exists[T](name)` |
 | Require an object the spec points to | `r.Require[T](name)`, missing sets `Ready` false and runs again when it appears |
 | Read across namespaces | `r.Get[T](name, operator.In(ns))` |
-| Not ready on purpose | `operator.NotReady("Reason", err)` or `operator.NotReady("Reason", "format %s", arg)` |
+| Not ready on purpose | `operator.NotReady("Reason", err)` or `operator.NotReadyf("Reason", "format %s", arg)` |
 | Unexpected failure | `operator.Fail(err)` |
 | Override `Ready` | `result.Ready("Reason", "format")` |
 | Patch objects you do not own | `result.Patch(objs...)` or `operator.Patch(objs...)` |
@@ -196,7 +196,7 @@ Design from the call site. Say the behavior in one sentence, write the call you 
 
 | Part | Here | Example |
 | --- | --- | --- |
-| Subject | The result constructor | `operator.Apply(...)`, `operator.NotReady(...)`, `operator.Fail(err)` |
+| Subject | The result constructor | `operator.Apply(...)`, `operator.NotReady(reason, err)`, `operator.NotReadyf(reason, format, args...)`, `operator.Fail(err)` |
 | Refiners | Methods on `*operator.Result`, no side effects | `.Ready(...)`, `.Patch(...)`, `.Keep()`, `.RequeueAfter(d)` |
 | Terminal | The framework, after the handler returns | Writes, prunes, status, events |
 | Predicate | A named function or method returning `bool` | `isRunning(machine)`, `pg.Spec.HasPasswordSecret()` |
@@ -204,6 +204,8 @@ Design from the call site. Say the behavior in one sentence, write the call you 
 A handler returns `*operator.Result`, not `error`. An error travels in the result: `operator.NotReady("Reason", err)` or `operator.Fail(err)`. A webhook returns `error`.
 
 `r` is the context. Pass `r` wherever a function needs `ctx`: `services.From(r)`, `date.Now(r)`, `client.Get(r, id)`.
+
+The context carries the app, and the app carries what `services.New` built once: the clock, the metrics registry, `Services`. That is why `services.From(r)` reads app-wide values from a context, where plain Go keeps context values for request data. Never add your own values to the context. Put a new dependency in `Services`, build it in `services.New`, and read it with `services.From(r)`.
 
 ### Words
 
@@ -214,7 +216,7 @@ Use each word with one meaning in the whole project.
 | `Owns`, `Reads`, `Watches`, `Patches` | What a controller declares |
 | `Apply`, `Patch`, `Keep` | What a result writes |
 | `Require` | Read an object, or stop as not ready |
-| `NotReady`, `Fail` | The outcome |
+| `NotReady`, `NotReadyf`, `Fail` | The outcome |
 | `Is`, `Has`, `Can` | Predicates |
 | `Of` | Build a value from parts: `operator.KindOf(...)` |
 | `With`, `Without` | Optional extras, test options |
@@ -225,7 +227,7 @@ Use each word with one meaning in the whole project.
 - Plain handler functions, early returns, domain names, no speculative layers.
 - Group a kind's files under `controllers/<kind>/`: `reconcile.go` first, then one lowercase builder per object, named after it: `statefulSet(pg)`.
 - A plain `if` before `.When`. Use `.When` and `.Scope` only to keep a chain or share a piece.
-- Read a chain to its end. `.Ready` after a result that may be `NotReady` does nothing, because `NotReady` wins. Return early instead.
+- Read a chain to its end. `NotReady` wins over `.Ready` on the same result, so `.Ready` after `NotReady` is a bug: the framework fails the test and logs a warning in production. `NotReady(reason, nil)` fails the same way. Return early instead.
 - A check used twice becomes a named predicate: `if makesOwnPassword(pg)`, not `pg.Spec.PasswordSecret == ""` in two files.
 - No magic strings. A string field with a fixed set of values gets a type, constants, predicates, and a rule built from the same constants:
 
