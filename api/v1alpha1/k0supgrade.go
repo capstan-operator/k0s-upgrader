@@ -23,8 +23,10 @@ func (*K0sUpgrade) Scope() operator.Scope { return operator.ClusterScoped }
 
 func (*K0sUpgrade) Columns() []operator.Column {
 	return []operator.Column{
+		operator.ReadyReason("Status"),
 		{Name: "Version", JSONPath: ".spec.version"},
 		{Name: "Current", JSONPath: ".status.version"},
+		operator.AgeColumn(),
 	}
 }
 
