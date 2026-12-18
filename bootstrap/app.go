@@ -2,10 +2,9 @@
 package bootstrap
 
 import (
-	rbacv1 "k8s.io/api/rbac/v1"
-
 	"github.com/capstan-operator/capstan"
 
+	"github.com/capstan-operator/k0s-upgrader/api/autopilot"
 	"github.com/capstan-operator/k0s-upgrader/api/v1alpha1"
 	"github.com/capstan-operator/k0s-upgrader/commands"
 	"github.com/capstan-operator/k0s-upgrader/controllers"
@@ -20,11 +19,10 @@ func Options() operator.Options {
 
 		Resources: []operator.Kind{operator.KindOf(v1alpha1.GroupVersion, &v1alpha1.K0sUpgrade{})},
 
-		Permissions: []rbacv1.PolicyRule{{
-			APIGroups: []string{"autopilot.k0sproject.io"},
-			Resources: []string{"plans"},
-			Verbs:     []string{"create", "update", "patch", "delete"},
-		}},
+		Requires: []operator.Kind{
+			operator.KindOf(autopilot.GroupVersion, &autopilot.Plan{}),
+			operator.KindOf(autopilot.GroupVersion, &autopilot.ControlNode{}),
+		},
 
 		Services: operator.BuildServices(services.New),
 

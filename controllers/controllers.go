@@ -14,5 +14,6 @@ import (
 func All(c *operator.Router, cfg *operator.Config) {
 	c.Reconcile(k0supgrade.Reconcile).
 		Watches[corev1.Node]().
-		WatchesKind(autopilot.ControlNodeKind, autopilot.PlanKind)
+		Watches[autopilot.ControlNode]().
+		Owns[autopilot.Plan]()
 }

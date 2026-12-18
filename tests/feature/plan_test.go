@@ -6,7 +6,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/capstan-operator/capstan/operatortest"
@@ -19,12 +19,10 @@ import (
 
 func reportControlNode(t *testing.T, cluster *operatortest.Cluster, name, version string) {
 	t.Helper()
-	node := &unstructured.Unstructured{}
-	node.SetGroupVersionKind(autopilot.ControlNodeKind)
-	node.SetName(name)
+	node := &autopilot.ControlNode{Name: name}
 	cluster.Create(node)
 
-	node.Object["status"] = map[string]any{"k0sVersion": version}
+	node.Status.K0sVersion = version
 	if err := cluster.Client().Status().Update(t.Context(), node); err != nil {
 		t.Fatalf("report the k0s version of ControlNode %s: %v", name, err)
 	}
@@ -41,9 +39,8 @@ func reportWorker(t *testing.T, cluster *operatortest.Cluster, name, kubelet str
 	}
 }
 
-func getPlan(ctx context.Context, cluster *operatortest.Cluster) *unstructured.Unstructured {
-	plan := &unstructured.Unstructured{}
-	plan.SetGroupVersionKind(autopilot.PlanKind)
+func getPlan(ctx context.Context, cluster *operatortest.Cluster) *autopilot.Plan {
+	plan := &autopilot.Plan{}
 	if err := cluster.Client().Get(ctx, client.ObjectKey{Name: "autopilot"}, plan); err != nil {
 		return nil
 	}
@@ -51,15 +48,9 @@ func getPlan(ctx context.Context, cluster *operatortest.Cluster) *unstructured.U
 	return plan
 }
 
-func planID(plan *unstructured.Unstructured) string {
-	id, _, _ := unstructured.NestedString(plan.Object, "spec", "id")
-
-	return id
-}
-
-func waitForPlan(t *testing.T, cluster *operatortest.Cluster, id string) *unstructured.Unstructured {
+func waitForPlan(t *testing.T, cluster *operatortest.Cluster, id string) *autopilot.Plan {
 	t.Helper()
-	cluster.AssertThat[autopilot.Plan]("autopilot", "id "+id, func(p *autopilot.Plan) bool { return planID(&p.Unstructured) == id })
+	cluster.AssertThat[autopilot.Plan]("autopilot", "id "+id, func(p *autopilot.Plan) bool { return p.Spec.ID == id })
 	plan := getPlan(t.Context(), cluster)
 	t.Cleanup(func() { _ = cluster.Client().Delete(context.WithoutCancel(t.Context()), plan) })
 
@@ -74,23 +65,20 @@ func TestAClusterBehindTheWantedVersionGetsAnAutopilotPlanAndIsMarkedProgressing
 	cluster.Create(factory.K0sUpgrade())
 
 	plan := waitForPlan(t, cluster, "upgrade-v1.34.3+k0s.0")
-	commands, _, _ := unstructured.NestedSlice(plan.Object, "spec", "commands")
-	update, _, _ := unstructured.NestedMap(commands[0].(map[string]any), "k0supdate")
-	if update["version"] != "v1.34.3+k0s.0" {
-		t.Errorf("version = %v, want v1.34.3+k0s.0", update["version"])
+	update := plan.Spec.Commands[0].K0sUpdate
+	if update.Version != "v1.34.3+k0s.0" {
+		t.Errorf("version = %v, want v1.34.3+k0s.0", update.Version)
 	}
 	for platform, arch := range map[string]string{"linux-amd64": "amd64", "linux-arm64": "arm64"} {
-		url, _, _ := unstructured.NestedString(update, "platforms", platform, "url")
 		want := "https://github.com/k0sproject/k0s/releases/download/v1.34.3%2Bk0s.0/k0s-v1.34.3%2Bk0s.0-" + arch
-		if url != want {
+		if url := update.Platforms[platform].URL; url != want {
 			t.Errorf("%s url = %q, want %q", platform, url, want)
 		}
 	}
-	workers, _, _ := unstructured.NestedMap(update, "targets", "workers")
-	if got, _, _ := unstructured.NestedString(workers, "discovery", "selector", "labels"); got != "!node-role.kubernetes.io/control-plane" {
-		t.Errorf("worker selector = %q, want the non control-plane selector", got)
+	if selector := update.Targets.Workers.Discovery.Selector; selector == nil || selector.Labels != "!node-role.kubernetes.io/control-plane" {
+		t.Errorf("worker selector = %v, want the non control-plane selector", selector)
 	}
-	if _, found, _ := unstructured.NestedMap(update, "targets", "controllers", "discovery", "selector"); !found {
+	if update.Targets.Controllers.Discovery.Selector == nil {
 		t.Error("controllers have no selector discovery")
 	}
 	cluster.AssertThat("cluster", "status.version of the lowest control node", func(u *v1alpha1.K0sUpgrade) bool { return u.Status.Version == "v1.34.2+k0s.0" })
@@ -100,31 +88,28 @@ func TestAClusterBehindTheWantedVersionGetsAnAutopilotPlanAndIsMarkedProgressing
 func TestACompletedPlanForAnOldVersionIsDeletedAndRecreatedForTheNewVersion(t *testing.T) {
 	cluster := tests.New(t)
 	reportControlNode(t, cluster, "controller-0", "v1.34.2+k0s.0")
-	old := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{
-		"id":        "upgrade-v1.34.2+k0s.0",
-		"timestamp": "now",
-		"commands": []any{map[string]any{"k0supdate": map[string]any{
-			"version":   "v1.34.2+k0s.0",
-			"platforms": map[string]any{"linux-amd64": map[string]any{"url": "https://example.test/k0s"}},
-			"targets": map[string]any{
-				"controllers": map[string]any{"discovery": map[string]any{"selector": map[string]any{}}},
-			},
-		}}},
-	}}}
-	old.SetGroupVersionKind(autopilot.PlanKind)
-	old.SetName("autopilot")
-	cluster.Create(old)
-	old.Object["status"] = map[string]any{
-		"state":    "Completed",
-		"commands": []any{map[string]any{"id": int64(0), "state": "Completed"}},
+	cluster.Create(factory.K0sUpgrade())
+	old := waitForPlan(t, cluster, "upgrade-v1.34.3+k0s.0")
+
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		upgrade := cluster.Get[v1alpha1.K0sUpgrade]("cluster")
+		upgrade.Spec.Version = "v1.35.0+k0s.0"
+
+		return cluster.Client().Update(t.Context(), upgrade)
+	})
+	if err != nil {
+		t.Fatalf("ask for the next version: %v", err)
+	}
+
+	old.Status = autopilot.PlanStatus{
+		State:    "Completed",
+		Commands: []autopilot.PlanCommandStatus{{State: "Completed"}},
 	}
 	if err := cluster.Client().Status().Update(t.Context(), old); err != nil {
 		t.Fatalf("complete the old Plan: %v", err)
 	}
 
-	cluster.Create(factory.K0sUpgrade())
-
-	waitForPlan(t, cluster, "upgrade-v1.34.3+k0s.0")
+	waitForPlan(t, cluster, "upgrade-v1.35.0+k0s.0")
 }
 
 func TestAClusterAlreadyOnTheWantedVersionIsDoneAndGetsNoPlan(t *testing.T) {
@@ -135,6 +120,6 @@ func TestAClusterAlreadyOnTheWantedVersionIsDoneAndGetsNoPlan(t *testing.T) {
 
 	cluster.AssertReady[v1alpha1.K0sUpgrade]("cluster", "Done")
 	if plan := getPlan(t.Context(), cluster); plan != nil {
-		t.Errorf("an autopilot Plan %s exists, want none", planID(plan))
+		t.Errorf("an autopilot Plan %s exists, want none", plan.Spec.ID)
 	}
 }

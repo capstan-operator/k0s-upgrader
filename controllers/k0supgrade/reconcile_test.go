@@ -7,7 +7,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -19,12 +18,8 @@ import (
 	"github.com/capstan-operator/k0s-upgrader/tests/factory"
 )
 
-func controlNode(name, version string) *unstructured.Unstructured {
-	node := &unstructured.Unstructured{Object: map[string]any{"status": map[string]any{"k0sVersion": version}}}
-	node.SetGroupVersionKind(autopilot.ControlNodeKind)
-	node.SetName(name)
-
-	return node
+func controlNode(name, version string) *autopilot.ControlNode {
+	return &autopilot.ControlNode{Name: name, Status: autopilot.ControlNodeStatus{K0sVersion: version}}
 }
 
 func worker(name, kubelet string) *corev1.Node {
@@ -34,15 +29,12 @@ func worker(name, kubelet string) *corev1.Node {
 	}
 }
 
-func plan(id, state string) *unstructured.Unstructured {
-	p := &unstructured.Unstructured{Object: map[string]any{
-		"spec":   map[string]any{"id": id},
-		"status": map[string]any{"state": state},
-	}}
-	p.SetGroupVersionKind(autopilot.PlanKind)
-	p.SetName("autopilot")
-
-	return p
+func plan(id, state string) *autopilot.Plan {
+	return &autopilot.Plan{
+		Name:   "autopilot",
+		Spec:   autopilot.PlanSpec{ID: id},
+		Status: autopilot.PlanStatus{State: state},
+	}
 }
 
 func wanting(version string) func(*v1alpha1.K0sUpgrade) {
@@ -138,18 +130,20 @@ func TestARunningPlanKeepsTheUpgradeProgressingAndIsRequeued(t *testing.T) {
 	}
 }
 
-func planWithNodes(id, state string, controllers, workers []any, description string) *unstructured.Unstructured {
+func planWithNodes(id, state string, controllers, workers []autopilot.NodeStatus, description string) *autopilot.Plan {
 	p := plan(id, state)
-	command := map[string]any{"id": int64(0), "state": state, "k0supdate": map[string]any{"controllers": controllers, "workers": workers}}
-	if description != "" {
-		command["description"] = description
-	}
-	_ = unstructured.SetNestedSlice(p.Object, []any{command}, "status", "commands")
+	p.Status.Commands = []autopilot.PlanCommandStatus{{
+		State:       state,
+		Description: description,
+		K0sUpdate:   &autopilot.K0sUpdateStatus{Controllers: controllers, Workers: workers},
+	}}
 
 	return p
 }
 
-func signal(name, state string) any { return map[string]any{"name": name, "state": state} }
+func signal(name, state string) autopilot.NodeStatus {
+	return autopilot.NodeStatus{Name: name, State: state}
+}
 
 func TestEachAutopilotPlanStateMapsToItsReason(t *testing.T) {
 	cases := map[string]string{
@@ -195,7 +189,7 @@ func TestAFailedPlanForTheWantedVersionNamesItsStateAndIsNotRetried(t *testing.T
 
 func TestAFailedPlanNamesTheFirstNodeThatFailed(t *testing.T) {
 	failed := planWithNodes("upgrade-v1.34.3+k0s.0", "ApplyFailed",
-		[]any{signal("c1", "SignalCompleted")}, []any{signal("sol", "SignalPending"), signal("luna", "SignalApplyFailed"), signal("lune", "SignalMissingNode")}, "")
+		[]autopilot.NodeStatus{signal("c1", "SignalCompleted")}, []autopilot.NodeStatus{signal("sol", "SignalPending"), signal("luna", "SignalApplyFailed"), signal("lune", "SignalMissingNode")}, "")
 	_, outcome := reconcile(t, "v1.34.3+k0s.0", controlNode("a", "v1.34.2+k0s.0"), failed)
 
 	if message := outcome.Result.Readiness().Message; message != "autopilot Plan is ApplyFailed: luna SignalApplyFailed" {
@@ -214,8 +208,8 @@ func TestABlockedPlanShowsTheCommandDescription(t *testing.T) {
 
 func TestProgressCountsTheCompletedNodesOutOfAllTargets(t *testing.T) {
 	running := planWithNodes("upgrade-v1.34.3+k0s.0", "Schedulable",
-		[]any{signal("c1", "SignalCompleted")},
-		[]any{signal("w1", "SignalCompleted"), signal("w2", "SignalPending"), signal("w3", "SignalPending")}, "")
+		[]autopilot.NodeStatus{signal("c1", "SignalCompleted")},
+		[]autopilot.NodeStatus{signal("w1", "SignalCompleted"), signal("w2", "SignalPending"), signal("w3", "SignalPending")}, "")
 	upgrade, _ := reconcile(t, "v1.34.3+k0s.0", controlNode("a", "v1.34.2+k0s.0"), running)
 
 	if upgrade.Status.Progress != "2/4" {
@@ -224,7 +218,7 @@ func TestProgressCountsTheCompletedNodesOutOfAllTargets(t *testing.T) {
 }
 
 func TestProgressIsEmptyWithoutAPlanForTheWantedVersion(t *testing.T) {
-	other := planWithNodes("upgrade-v1.34.1+k0s.0", "Schedulable", []any{signal("c1", "SignalCompleted")}, nil, "")
+	other := planWithNodes("upgrade-v1.34.1+k0s.0", "Schedulable", []autopilot.NodeStatus{signal("c1", "SignalCompleted")}, nil, "")
 	upgrade, _ := reconcile(t, "v1.34.3+k0s.0", controlNode("a", "v1.34.2+k0s.0"), other)
 	if upgrade.Status.Progress != "" {
 		t.Errorf("Progress = %q, want empty for another version's Plan", upgrade.Status.Progress)
@@ -265,10 +259,10 @@ func TestWithNoPlanTheOperatorCreatesTheAutopilotPlanForTheWantedVersion(t *test
 	upgrade, outcome := reconcile(t, "v1.34.3+k0s.0", controlNode("a", "v1.34.2+k0s.0"), worker("w", "v1.34.2+k0s"))
 
 	created := outcome.Applied[autopilot.Plan]("autopilot")
-	if id, _, _ := unstructured.NestedString(created.Object, "spec", "id"); id != "upgrade-v1.34.3+k0s.0" {
+	if id := created.Spec.ID; id != "upgrade-v1.34.3+k0s.0" {
 		t.Errorf("spec.id = %q, want upgrade-v1.34.3+k0s.0", id)
 	}
-	if timestamp, _, _ := unstructured.NestedString(created.Object, "spec", "timestamp"); timestamp != "now" {
+	if timestamp := created.Spec.Timestamp; timestamp != "now" {
 		t.Errorf("spec.timestamp = %q, want now", timestamp)
 	}
 	if progressingOf(t, upgrade).Status != metav1.ConditionTrue {
@@ -280,10 +274,8 @@ func TestThePlanDownloadsBothPlatformsWithThePlusSignEscaped(t *testing.T) {
 	_, outcome := reconcile(t, "v1.34.3+k0s.0", controlNode("a", "v1.34.2+k0s.0"))
 	created := outcome.Applied[autopilot.Plan]("autopilot")
 
-	commands, _, _ := unstructured.NestedSlice(created.Object, "spec", "commands")
-	update := commands[0].(map[string]any)["k0supdate"].(map[string]any)
-	amd, _, _ := unstructured.NestedString(update, "platforms", "linux-amd64", "url")
-	arm, _, _ := unstructured.NestedString(update, "platforms", "linux-arm64", "url")
+	platforms := created.Spec.Commands[0].K0sUpdate.Platforms
+	amd, arm := platforms["linux-amd64"].URL, platforms["linux-arm64"].URL
 
 	const base = "https://github.com/k0sproject/k0s/releases/download/v1.34.3%2Bk0s.0/k0s-v1.34.3%2Bk0s.0-"
 	if amd != base+"amd64" || arm != base+"arm64" {
@@ -295,14 +287,12 @@ func TestThePlanUpgradesOneControllerAtATimeThenOneWorkerAtATimeSkippingTheContr
 	_, outcome := reconcile(t, "v1.34.3+k0s.0", controlNode("a", "v1.34.2+k0s.0"))
 	created := outcome.Applied[autopilot.Plan]("autopilot")
 
-	commands, _, _ := unstructured.NestedSlice(created.Object, "spec", "commands")
-	targets := commands[0].(map[string]any)["k0supdate"].(map[string]any)["targets"].(map[string]any)
-	workers, _, _ := unstructured.NestedString(targets, "workers", "discovery", "selector", "labels")
-	workerLimit, _, _ := unstructured.NestedInt64(targets, "workers", "limits", "concurrent")
-	controllerLimit, _, _ := unstructured.NestedInt64(targets, "controllers", "limits", "concurrent")
-	controllerSelector, _, _ := unstructured.NestedMap(targets, "controllers", "discovery", "selector")
+	targets := created.Spec.Commands[0].K0sUpdate.Targets
+	workers := targets.Workers.Discovery.Selector.Labels
+	workerLimit, controllerLimit := targets.Workers.Limits.Concurrent, targets.Controllers.Limits.Concurrent
+	controllerSelector := *targets.Controllers.Discovery.Selector
 
-	if workers != "!node-role.kubernetes.io/control-plane" || workerLimit != 1 || controllerLimit != 1 || len(controllerSelector) != 0 {
+	if workers != "!node-role.kubernetes.io/control-plane" || workerLimit != 1 || controllerLimit != 1 || controllerSelector != (autopilot.SelectorDiscovery{}) {
 		t.Errorf("workers label %q limits %d and %d selector %v, want the control-plane exclusion, 1, 1 and an empty selector", workers, workerLimit, controllerLimit, controllerSelector)
 	}
 }
