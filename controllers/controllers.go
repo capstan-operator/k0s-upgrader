@@ -13,7 +13,6 @@ import (
 // Controllers lists the controllers.
 func Controllers(c *operator.Router, cfg *operator.Config) {
 	c.Reconcile(k0supgrade.Reconcile).
-		Owns[autopilot.Plan]().
 		Watches[corev1.Node]().
 		WatchesKind(autopilot.ControlNodeKind, autopilot.PlanKind)
 }
