@@ -61,7 +61,7 @@ func TestInsideTheWindowTheOperatorCreatesThePlan(t *testing.T) {
 func TestOutsideTheWindowNoPlanIsCreatedAndTheOperatorWaitsForTheNextStart(t *testing.T) {
 	upgrade, outcome := reconcileSpec(t, utc(10, 0), windowed("03:00", "2h", "UTC"))
 
-	assertHeld(t, upgrade, outcome, "WaitingForWindow")
+	assertHeld(t, upgrade, outcome, "Scheduled")
 	if want := 17 * time.Hour; outcome.RequeueAfter() != want {
 		t.Errorf("RequeueAfter = %s, want %s", outcome.RequeueAfter(), want)
 	}
@@ -70,7 +70,7 @@ func TestOutsideTheWindowNoPlanIsCreatedAndTheOperatorWaitsForTheNextStart(t *te
 func TestBeforeTheWindowOpensTodayTheOperatorWaitsUntilTodaysStart(t *testing.T) {
 	upgrade, outcome := reconcileSpec(t, utc(1, 0), windowed("03:00", "2h", "UTC"))
 
-	assertHeld(t, upgrade, outcome, "WaitingForWindow")
+	assertHeld(t, upgrade, outcome, "Scheduled")
 	if want := 2 * time.Hour; outcome.RequeueAfter() != want {
 		t.Errorf("RequeueAfter = %s, want %s", outcome.RequeueAfter(), want)
 	}
@@ -79,7 +79,7 @@ func TestBeforeTheWindowOpensTodayTheOperatorWaitsUntilTodaysStart(t *testing.T)
 func TestTheWindowIsClosedAtItsEndInstant(t *testing.T) {
 	upgrade, outcome := reconcileSpec(t, utc(5, 0), windowed("03:00", "2h", "UTC"))
 
-	assertHeld(t, upgrade, outcome, "WaitingForWindow")
+	assertHeld(t, upgrade, outcome, "Scheduled")
 }
 
 func TestAWindowCrossingMidnightIsOpenBeforeAndAfterMidnight(t *testing.T) {
@@ -93,7 +93,7 @@ func TestAWindowCrossingMidnightIsOpenBeforeAndAfterMidnight(t *testing.T) {
 func TestAWindowCrossingMidnightIsClosedOutsideItsSpan(t *testing.T) {
 	upgrade, outcome := reconcileSpec(t, utc(1, 30), windowed("23:00", "2h", "UTC"))
 
-	assertHeld(t, upgrade, outcome, "WaitingForWindow")
+	assertHeld(t, upgrade, outcome, "Scheduled")
 	if want := 21*time.Hour + 30*time.Minute; outcome.RequeueAfter() != want {
 		t.Errorf("RequeueAfter = %s, want %s", outcome.RequeueAfter(), want)
 	}
@@ -106,7 +106,7 @@ func TestTheWindowIsReadInItsTimeZone(t *testing.T) {
 	open.Applied[autopilot.Plan]("autopilot")
 
 	upgrade, closed := reconcileSpec(t, at, windowed("03:00", "2h", "UTC"))
-	assertHeld(t, upgrade, closed, "WaitingForWindow")
+	assertHeld(t, upgrade, closed, "Scheduled")
 }
 
 func TestAWindowWithNoTimeZoneIsReadInUTC(t *testing.T) {
@@ -118,7 +118,15 @@ func TestAWindowWithNoTimeZoneIsReadInUTC(t *testing.T) {
 func TestAnUnknownTimeZoneIsReportedAsAnInvalidWindowAndWritesNothing(t *testing.T) {
 	upgrade, outcome := reconcileSpec(t, utc(3, 30), windowed("03:00", "2h", "Mars/Olympus"))
 
-	assertHeld(t, upgrade, outcome, "InvalidWindow")
+	assertHeld(t, upgrade, outcome, "Misconfigured")
+}
+
+func TestTheScheduledMessageGivesTheStartClockTimeInTheWindowTimeZone(t *testing.T) {
+	_, outcome := reconcileSpec(t, utc(10, 0), windowed("03:00", "2h", "Indian/Mauritius"))
+
+	if message := outcome.Result.Readiness().Message; message != "starts at 03:00 Indian/Mauritius" {
+		t.Errorf("message = %q, want starts at 03:00 Indian/Mauritius", message)
+	}
 }
 
 func TestARunningPlanIsKeptAndReportedOutsideTheWindow(t *testing.T) {
@@ -138,7 +146,7 @@ func TestACompletedPlanIsNotDeletedOutsideTheWindow(t *testing.T) {
 	outcome := operatortest.Reconcile(t, k0supgrade.Reconcile, subject, operatortest.WithNow(utc(10, 0)),
 		operatortest.WithObjects(controlNode("a", "v1.34.3+k0s.0"), worker("w", "v1.34.3+k0s"), plan("upgrade-"+wanted, "Completed")))
 
-	assertHeld(t, subject, outcome, "WaitingForWindow")
+	assertHeld(t, subject, outcome, "Scheduled")
 }
 
 func paused(s *v1alpha1.K0sUpgradeSpec) { s.Paused = true }
@@ -182,7 +190,7 @@ func TestAPausedUpgradeAtTheWantedVersionIsStillUpToDate(t *testing.T) {
 	subject := factory.K0sUpgrade(paused2)
 	outcome := operatortest.Reconcile(t, k0supgrade.Reconcile, subject, operatortest.WithObjects(controlNode("a", wanted), worker("w", "v1.34.3+k0s")))
 
-	outcome.AssertReady("UpToDate")
+	outcome.AssertReady("Done")
 }
 
 func paused2(u *v1alpha1.K0sUpgrade) { u.Spec.Paused = true }

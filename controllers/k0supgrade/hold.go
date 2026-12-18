@@ -14,46 +14,47 @@ import (
 
 func hold(r *operator.Request, upgrade *v1alpha1.K0sUpgrade) *operator.Result {
 	if upgrade.Spec.Paused {
-		setProgressing(upgrade, metav1.ConditionFalse, "Paused", "the upgrade is paused")
+		setProgressing(upgrade, metav1.ConditionFalse, reasonPaused, "the upgrade is paused")
 
-		return operator.NotReadyf("Paused", "the upgrade is paused")
+		return operator.NotReadyf(reasonPaused, "the upgrade is paused")
 	}
 
 	if upgrade.Spec.Window == nil {
 		return nil
 	}
 
-	wait, err := untilWindow(upgrade.Spec.Window, date.Now(r))
+	wait, start, err := untilWindow(upgrade.Spec.Window, date.Now(r))
 	if err != nil {
-		setProgressing(upgrade, metav1.ConditionFalse, "InvalidWindow", err.Error())
+		setProgressing(upgrade, metav1.ConditionFalse, reasonMisconfigured, err.Error())
 
-		return operator.NotReady("InvalidWindow", err)
+		return operator.NotReady(reasonMisconfigured, err)
 	}
 	if wait == 0 {
 		return nil
 	}
 
-	setProgressing(upgrade, metav1.ConditionFalse, "WaitingForWindow", "the window opens in "+wait.String())
+	message := fmt.Sprintf("starts at %s %s", start.Format("15:04"), start.Location())
+	setProgressing(upgrade, metav1.ConditionFalse, reasonScheduled, message)
 
-	return operator.NotReadyf("WaitingForWindow", "the window opens in %s", wait).RequeueAfter(wait)
+	return operator.NotReadyf(reasonScheduled, "%s", message).RequeueAfter(wait)
 }
 
-func untilWindow(window *v1alpha1.Window, now time.Time) (time.Duration, error) {
+func untilWindow(window *v1alpha1.Window, now time.Time) (time.Duration, time.Time, error) {
 	zone := window.TimeZone
 	if zone == "" {
 		zone = "UTC"
 	}
 	location, err := time.LoadLocation(zone)
 	if err != nil {
-		return 0, fmt.Errorf("time zone %q: %w", zone, err)
+		return 0, time.Time{}, fmt.Errorf("time zone %q: %w", zone, err)
 	}
 	clock, err := time.ParseInLocation("15:04", window.Start, location)
 	if err != nil {
-		return 0, fmt.Errorf("start %q: %w", window.Start, err)
+		return 0, time.Time{}, fmt.Errorf("start %q: %w", window.Start, err)
 	}
 	length, err := time.ParseDuration(window.Duration)
 	if err != nil || length <= 0 || length > 24*time.Hour {
-		return 0, fmt.Errorf("duration %q must be above 0 and at most 24h", window.Duration)
+		return 0, time.Time{}, fmt.Errorf("duration %q must be above 0 and at most 24h", window.Duration)
 	}
 
 	local := now.In(location)
@@ -63,12 +64,12 @@ func untilWindow(window *v1alpha1.Window, now time.Time) (time.Duration, error) 
 
 	for _, offset := range []int{-1, 0} {
 		if start := opening(offset); !local.Before(start) && local.Before(start.Add(length)) {
-			return 0, nil
+			return 0, time.Time{}, nil
 		}
 	}
 	if next := opening(0); local.Before(next) {
-		return next.Sub(local), nil
+		return next.Sub(local), next, nil
 	}
 
-	return opening(1).Sub(local), nil
+	return opening(1).Sub(local), opening(1), nil
 }

@@ -24,6 +24,7 @@ func (*K0sUpgrade) Scope() operator.Scope { return operator.ClusterScoped }
 func (*K0sUpgrade) Columns() []operator.Column {
 	return []operator.Column{
 		operator.ReadyReason("Status"),
+		{Name: "Progress", JSONPath: ".status.progress"},
 		{Name: "Version", JSONPath: ".spec.version"},
 		{Name: "Current", JSONPath: ".status.version"},
 		operator.AgeColumn(),
@@ -117,6 +118,9 @@ type K0sUpgradeStatus struct {
 
 	// Version is the lowest k0s version that a control plane node runs.
 	Version string `json:"version,omitempty"`
+
+	// Progress is the number of nodes the running autopilot Plan has updated, out of all its nodes, such as 2/4.
+	Progress string `json:"progress,omitempty"`
 }
 
 func (s *K0sUpgradeSpec) Rules() schema.Rules {
