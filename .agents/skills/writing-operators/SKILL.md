@@ -1,0 +1,188 @@
+---
+name: writing-operators
+description: Builds and refactors Kubernetes operator code with the installed operator framework: resources, Rules(), reconcile handlers, Result, controllers, services and settings. Use when adding or changing a resource, a reconcile, a controller registration, services, settings or commands.
+---
+
+# Writing Operators
+
+## 1. Read the Installed Framework Docs
+
+The `github.com/capstan-operator/capstan` module ships the documentation for the exact version this project builds against. Always read the guide before you use or change a framework API. Never guess from kubebuilder or controller-runtime.
+
+```sh
+.agents/skills/writing-operators/scripts/framework-path.sh
+```
+
+Start with `<framework>/docs/documentation.md` for the table of contents, or open a guide directly:
+
+| Topic | Guide |
+| --- | --- |
+| Layout, configuration, services, the request | `structure.md`, `configuration.md`, `services.md`, `request.md`, `lifecycle.md` |
+| Resources and rules | `resources.md`, `rules.md`, `settings.md` |
+| Controllers, reconcile, results, reads | `controllers.md`, `reconciling.md`, `results.md`, `reading.md` |
+| Errors, logs, events, metrics | `errors.md`, `logging.md`, `events.md`, `metrics.md` |
+| Webhooks and versions | `webhooks.md`, `versions.md` |
+| Console, polling, exec, time, helpers | `console.md`, `polling.md`, `exec.md`, `time.md`, `helpers.md` |
+| Why an object is not ready | `debugging.md` |
+| Testing | `testing.md` |
+| Try an object by hand | `trying.md` |
+| Format and lint | `formatting.md` |
+| Run, deploy, upgrade | `development.md`, `deployment.md`, `upgrading.md` |
+| Generated files | `scaffold/` |
+
+For an exact signature, read the source and tests next to the guide in `<framework>`.
+
+## 2. Generate Before You Write
+
+```sh
+capstan make:resource Postgres --group=db.acme.io --short=pg
+capstan make:settings PostgresSettings
+```
+
+`make:resource` writes `api/v1/postgres.go`, `controllers/postgres/`, `tests/factory/postgres.go` and a test, and adds one line to `controllers/controllers.go`. You edit the spec and the reconcile. The generated files need no second run when the spec changes.
+
+## 3. Resources
+
+```go
+type Postgres struct {
+    operator.Resource
+    Spec   PostgresSpec   `json:"spec"`
+    Status PostgresStatus `json:"status"`
+}
+
+func (p *Postgres) DeepCopyObject() runtime.Object { return operator.Copy(p) }
+
+type PostgresStatus struct {
+    operator.Status
+    Endpoint string `json:"endpoint,omitzero"`
+}
+```
+
+- No generated deepcopy and no `+kubebuilder:` markers. A new field needs nothing else.
+- Field names come from `json` tags only. The doc comment of a field becomes its CRD description.
+- Rules go in `Rules()`. The API server enforces them and the compiler checks the field names.
+
+```go
+func (s *PostgresSpec) Rules() schema.Rules {
+    return schema.For(s,
+        schema.Field(&s.Version, schema.In("16", "17"), schema.Default("17"), schema.Immutable()),
+        schema.Field(&s.Replicas, schema.Min(1), schema.Max(3), schema.Default(1)),
+        schema.Field(&s.Host, schema.Required(), schema.Pattern(`^[a-z0-9.-]+$`)),
+        schema.CEL("self.replicas <= 1 || self.version == '17'", "replicas need version 17"),
+    )
+}
+```
+
+- `schema.Each(&s.Blocks, func(b *Block) schema.Rules {...})` gives rules to list items.
+- A nested struct gets its own `Rules()`. `build` calls it wherever the type is used.
+- `schema.Deprecated("use spec.volume.size")` marks a field you are replacing. Add the new field, read both, remove the old one in the next version.
+- Optional methods on the resource: `ShortNames() []string`, `Columns() []operator.Column`, `Scope() operator.Scope` (return `operator.ClusterScoped`), `Deprecated() string`.
+- `Spec.Replicas` and `Status.Replicas` turn on the scale subresource.
+
+## 4. Controllers
+
+`controllers/controllers.go` lists everything the operator does.
+
+```go
+func Controllers(c *operator.Router, cfg *operator.Config) {
+    c.Reconcile(postgres.Reconcile).
+        Owns[appsv1.StatefulSet]().
+        Owns[corev1.Service]().
+        Patches[corev1.PersistentVolumeClaim]().
+        Reads[corev1.Secret]().
+        Watches[v1.ProviderConfig]()
+}
+```
+
+| Call | Meaning |
+| --- | --- |
+| `Owns` | The reconcile applies it. A change runs the reconcile again |
+| `Patches` | The reconcile patches objects of this kind it does not own |
+| `Reads` | The reconcile reads it from the cache. A change does not run it again |
+| `Watches` | The reconcile reads it. A change runs the readers of that object again |
+| `Execs()` | The reconcile runs commands in pods. `build` adds `pods/exec` |
+| `ReadsKind(gvk...)`, `WatchesKind(gvk...)`, `ReadsAllKinds()` | Read kinds with no Go type through `r.GetKind(gvk, name)` and `r.ListKind(gvk, labels)`. `ReadsAllKinds` reads uncached and grants cluster-wide read |
+| `ReadsLogs()` | The reconcile reads pod logs with `r.Logs(pod, operator.LogTail(50))`. `build` adds `pods/log` |
+| `Every(d)` | Poll when the truth lives outside the cluster |
+| `Concurrency(n)` | Limit one controller. `c.Concurrency(n).Group(fn)` limits a group |
+| `Finalize(fn)` | Clean up on delete. Return `operator.Release()` when done |
+
+## 5. Reconcile
+
+```go
+func Reconcile(r *operator.Request, pg *v1.Postgres) *operator.Result {
+    return operator.Apply(secret(pg), service(pg), statefulSet(r, pg))
+}
+```
+
+- `Apply` sets the owner reference, fills the name, the namespace and the standard labels, prunes the owned objects it does not list, and writes `Ready` from the rollout.
+- Build objects in small functions, one file each. Leave out a field that someone else manages, such as `replicas` under an HPA: `Apply` uses server-side apply.
+- Write the status by setting fields on the subject. There is no `UpdateStatus()`.
+- `operator.Labels(pg)` gives the selector labels.
+- An optional part is a plain `if` on the result before it returns.
+
+| Need | Call |
+| --- | --- |
+| Read an owned object | `r.Owned[appsv1.StatefulSet]()` |
+| Read other objects | `r.Get[T](name)`, `r.List[T](labels)`, `r.Exists[T](name)` |
+| Require an object the spec points to | `r.Require[T](name)`, missing sets `Ready` false and runs again when it appears |
+| Read across namespaces | `r.Get[T](name, operator.In(ns))` |
+| Not ready on purpose | `operator.NotReady("Reason", err)` or `operator.NotReady("Reason", "format %s", arg)` |
+| Unexpected failure | `operator.Fail(err)` |
+| Override `Ready` | `result.Ready("Reason", "format")` |
+| Patch objects you do not own | `result.Patch(objs...)` or `operator.Patch(objs...)` |
+| Keep unlisted objects | `result.Keep()` |
+| Come back later, change nothing | `operator.RequeueAfter(d)` |
+| Object that outlives the subject | `operator.ApplyDetached(obj)` |
+| Delete an object you do not own | `operator.Delete(obj).Release()` |
+| Record an event | `result.Event(operator.Normal, "Resized", "storage grew to %s", size)` |
+| Run a command in a pod | `r.Exec(pod, container, "pg_isready")` |
+| Spec changed since the last run | `r.HasSpecChanged()`, `r.IsReady()` |
+| Why an object is not ready | Run `capstan explain <kind>/<name>` first. It shows the reads, the applied and pruned objects, how `Ready` was computed, the errors and the next requeue |
+
+Only `Apply` prunes. `operator.Apply()` with no objects deletes every owned object. A result without `Apply` writes the status and nothing else. A `NotReady` override stops pruning. A kind you `Reads` or `Patches` must be declared on the controller first.
+
+A cluster-scoped subject has no namespace to give: set `Namespace` on every namespaced object it applies.
+
+Secret values read or written in a run are replaced by `[redacted]` in conditions, events and logs. Use `operator.Redact(ctx, value)` for a value from an SDK that does not use the framework HTTP client.
+
+Use `slog.InfoContext(r, ...)` to log. Read the clock with `date.Now(r)`. Count with `operator.Counter`, `operator.Gauge` and `operator.Histogram`.
+
+## 6. Services and Settings
+
+`services/services.go` builds `Services` once from the environment.
+
+```go
+func New(env *operator.Env, app *operator.App) Services {
+    return Services{
+        Buckets: httpclient.BaseURL(env.String("BUCKETS_URL", "")),
+        Timeout: time.Duration(env.Int("BUCKETS_TIMEOUT", 10)) * time.Second,
+    }
+}
+
+resp, err := services.From(r).Buckets.Get(r, "/buckets/"+b.Status.ID)
+```
+
+- `Env` has `String`, `Int`, `Bool`, `Duration` and `File`. A bad value stops the operator at start. Keep `.env.example` in step with the keys `New` reads.
+- Use the `httpclient` package for outside calls so tests can fake them.
+- `Options.Configure` edits framework settings such as `cfg.Controllers.Concurrency`. Prefer env for the rest.
+- Settings an admin changes live use `capstan make:settings`. The kind ends in `Settings`, has one object named `cluster`, and is read with `r.Require[v1.PostgresSettings]("cluster")`. Env is for endpoints and credentials, the settings kind is for images, intervals and flags.
+
+## 7. Console Commands and Schedule
+
+A command has `Name()`, `Description()` and `Run(ctx, c *console.Console) error`. Add it to `commands.All`. Schedule tasks in `commands/schedule.go`:
+
+```go
+s.Call("scan-usage", usage.Scan).Cron("*/5 * * * *").WithoutOverlapping()
+```
+
+## 8. Style
+
+- Plain handler functions, early returns, domain names, no speculative layers.
+- Group a kind's files under `controllers/<kind>/`: `reconcile.go` first, then one file per object it builds.
+- Comments only as doc comments on API types and fields. Never narrate code.
+- Lists: use the standard `slices` and `maps` packages first.
+- A step that can fail: a plain loop. Return `operator.Fail(err)` at the first error, or gather the errors and, when there are any, return `operator.Fail(errors.Join(errs...))`. See `reconciling.md`, "Steps that can fail".
+- A remote or paged source: an `iter.Seq2[T, error]`, read with `range`.
+- Never write a manifest by hand to try a kind. Run `capstan apply <Kind> <name> --set field=value`: it checks the rules, applies the object and waits for `Ready`. Use `--save samples` for objects to commit. See `trying.md`.
+- After a change run `capstan fmt`, `capstan test` and `capstan build --out=deploy`. `capstan fmt` runs `go fix` and `golangci-lint` with the `.golangci.yml` of the project. CI runs the same checks, so fix every finding.

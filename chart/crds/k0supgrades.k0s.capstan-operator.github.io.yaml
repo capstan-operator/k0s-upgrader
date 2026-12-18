@@ -1,0 +1,116 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: k0supgrades.k0s.capstan-operator.github.io
+spec:
+  group: k0s.capstan-operator.github.io
+  names:
+    kind: K0sUpgrade
+    listKind: K0sUpgradeList
+    plural: k0supgrades
+    shortNames:
+    - k0su
+    singular: k0supgrade
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .spec.version
+      name: Version
+      type: string
+    - jsonPath: .status.version
+      name: Current
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: K0sUpgrade is the k0s version that the cluster must run.
+        properties:
+          apiVersion:
+            type: string
+          kind:
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: K0sUpgradeSpec is the desired state of a K0sUpgrade.
+            properties:
+              version:
+                description: Version is the k0s version to run, such as v1.34.3+k0s.0.
+                pattern: ^v\d+\.\d+\.\d+\+k0s\.\d+$
+                type: string
+            required:
+            - version
+            type: object
+          status:
+            description: K0sUpgradeStatus is the observed state of a K0sUpgrade.
+            properties:
+              conditions:
+                description: Conditions are the latest observations of the resource.
+                items:
+                  properties:
+                    lastTransitionTime:
+                      format: date-time
+                      type: string
+                    message:
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - type
+                  - status
+                  - lastTransitionTime
+                  - reason
+                  - message
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              observedGeneration:
+                description: ObservedGeneration is the generation of the spec that
+                  the operator last reconciled.
+                format: int64
+                type: integer
+              selector:
+                description: Selector selects the pods of the resource. The framework
+                  writes it for a resource that has Spec.Replicas and Status.Replicas,
+                  so HPA can scale it.
+                type: string
+              version:
+                description: Version is the lowest k0s version that a control plane
+                  node runs.
+                type: string
+            type: object
+        type: object
+        x-kubernetes-validations:
+        - fieldPath: .metadata
+          message: spec.version is required
+          rule: has(self.spec) && has(self.spec.version)
+    served: true
+    storage: true
+    subresources:
+      status: {}

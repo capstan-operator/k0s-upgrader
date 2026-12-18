@@ -1,0 +1,14 @@
+image:
+  repository: ghcr.io/capstan-operator/k0s-upgrader
+  tag: ""
+  pullPolicy: IfNotPresent
+
+replicaCount: 1
+
+resources: {}
+
+nodeSelector: {}
+
+tolerations: []
+
+affinity: {}

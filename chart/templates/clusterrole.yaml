@@ -1,0 +1,85 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "k0s-upgrader.name" . }}
+  labels:
+    {{- include "k0s-upgrader.labels" . | nindent 4 }}
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - events
+  verbs:
+  - create
+  - patch
+- apiGroups:
+  - ""
+  resources:
+  - nodes
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - autopilot.k0sproject.io
+  resources:
+  - controlnodes
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - autopilot.k0sproject.io
+  resources:
+  - plans
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+- apiGroups:
+  - coordination.k8s.io
+  resources:
+  - leases
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+- apiGroups:
+  - events.k8s.io
+  resources:
+  - events
+  verbs:
+  - create
+  - patch
+- apiGroups:
+  - k0s.capstan-operator.github.io
+  resources:
+  - k0supgrades
+  verbs:
+  - get
+  - list
+  - watch
+  - update
+  - patch
+- apiGroups:
+  - k0s.capstan-operator.github.io
+  resources:
+  - k0supgrades/finalizers
+  verbs:
+  - update
+- apiGroups:
+  - k0s.capstan-operator.github.io
+  resources:
+  - k0supgrades/status
+  verbs:
+  - get
+  - update
+  - patch

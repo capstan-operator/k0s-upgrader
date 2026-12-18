@@ -1,0 +1,9 @@
+apiVersion: v2
+name: k0s-upgrader
+description: Upgrade k0s clusters through autopilot from a single custom resource
+type: application
+version: 0.1.0
+appVersion: "latest"
+home: https://github.com/capstan-operator/k0s-upgrader
+sources:
+  - https://github.com/capstan-operator/k0s-upgrader

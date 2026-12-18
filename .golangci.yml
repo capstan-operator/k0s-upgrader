@@ -1,0 +1,30 @@
+version: "2"
+
+linters:
+  default: standard
+  enable:
+    - gocognit
+    - errorlint
+    - revive
+  settings:
+    gocognit:
+      min-complexity: 20
+    revive:
+      enable-default-rules: true
+      rules:
+        - name: package-comments
+          disabled: true
+        - name: exported
+          disabled: true
+        - name: unused-parameter
+          disabled: true
+  exclusions:
+    paths:
+      - testdata
+
+formatters:
+  enable:
+    - gofmt
+  exclusions:
+    paths:
+      - testdata
