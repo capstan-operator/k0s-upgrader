@@ -21,8 +21,8 @@
         {
           "additionalPrinterColumns": [
             {
-              "jsonPath": ".status.conditions[?(@.type==\"Ready\")].status",
-              "name": "Ready",
+              "jsonPath": ".status.conditions[?(@.type==\"Ready\")].reason",
+              "name": "Status",
               "type": "string"
             },
             {
