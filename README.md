@@ -36,9 +36,9 @@ Only `spec.version` is required. The other fields are optional. The file is `sam
 
 A discovery has the same shape as in the autopilot Plan. Set `static.nodes` (a list of node names) or `selector` (`labels` and `fields`), not both.
 
-Outside the window, or when paused, the operator creates and deletes no Plan. A Plan that already runs is not stopped. `Progressing` is False with reason `WaitingForWindow` or `Paused`, and `Ready` is False with the same reason. When the window is closed, the operator wakes up at the next start. An unknown time zone gives `Ready` False with reason `InvalidWindow`.
+Outside the window, or when paused, the operator creates and deletes no Plan. A Plan that already runs is not stopped. `Progressing` is False with reason `Scheduled` or `Paused`, and `Ready` is False with the same reason. The `Scheduled` message gives the next start, such as `starts at 03:00 Indian/Mauritius`, and the operator wakes up then. An unknown time zone gives `Ready` False with reason `Misconfigured`.
 
-`K0sUpgrade` is cluster-scoped. `kubectl get k0supgrade` shows the wanted version, the lowest version that runs, and `Ready`.
+`K0sUpgrade` is cluster-scoped. `kubectl get k0supgrade` shows `Status` (the reason of `Ready`), `Progress`, the wanted version, the lowest version that runs, and the age.
 
 ## What it does
 
@@ -48,12 +48,26 @@ Outside the window, or when paused, the operator creates and deletes no Plan. A 
 
 | Case | Ready | Reason |
 |---|---|---|
-| Wanted version equals the running one | True | `UpToDate` |
-| Wanted version is lower than the running one | False | `Refused` (downgrade) |
-| Wanted minor is more than one above the lowest kubelet minor | False | `Refused` (minor skip) |
-| An autopilot Plan is running | False, `Progressing` True | `Upgrading` |
-| The Plan for the wanted version is in an error state | False | `PlanFailed` |
-| Otherwise | False, `Progressing` True | `Upgrading` (a Plan named `autopilot` is created) |
+| Wanted version equals the running one | True | `Done` |
+| Window closed | False | `Scheduled` |
+| `spec.paused` is true | False | `Paused` |
+| Wanted version is lower than the running one | False | `Blocked` (downgrade) |
+| Wanted minor is more than one above the lowest kubelet minor | False | `Blocked` (minor skip) |
+| The wanted version does not parse, or the window is invalid | False | `Misconfigured` |
+| No `ControlNode` reports a version | False | `Unknown` |
+| Otherwise, a Plan named `autopilot` is created and runs | False, `Progressing` True | `Upgrading` |
+
+The autopilot Plan state for the wanted version gives the reason:
+
+| Plan state | Reason |
+|---|---|
+| `SchedulableWait`, `Schedulable` | `Upgrading` |
+| `Completed` | `Done` when the versions match |
+| `Warning` (pre-update check failed) | `Blocked` |
+| `IncompleteTargets`, `Restricted` | `Misconfigured` |
+| `ApplyFailed`, `MissingSignalNode`, `InconsistentTargets` | `Failed` |
+
+The message of `Failed` and `Misconfigured` names the Plan state and the first node in state `SignalMissingNode`, `SignalMissingPlatform` or `SignalApplyFailed`. `status.progress` is the number of completed nodes out of all targets, such as `2/4`, while a Plan for the wanted version exists.
 
 By default the Plan upgrades one controller at a time, then one worker at a time. It uses the k0s release binaries for `linux-amd64` and `linux-arm64`.
 

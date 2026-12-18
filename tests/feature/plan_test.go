@@ -127,13 +127,13 @@ func TestACompletedPlanForAnOldVersionIsDeletedAndRecreatedForTheNewVersion(t *t
 	waitForPlan(t, cluster, "upgrade-v1.34.3+k0s.0")
 }
 
-func TestAClusterAlreadyOnTheWantedVersionIsUpToDateAndGetsNoPlan(t *testing.T) {
+func TestAClusterAlreadyOnTheWantedVersionIsDoneAndGetsNoPlan(t *testing.T) {
 	cluster := tests.New(t)
 	reportControlNode(t, cluster, "controller-0", "v1.34.3+k0s.0")
 
 	cluster.Create(factory.K0sUpgrade())
 
-	cluster.AssertReady[v1alpha1.K0sUpgrade]("cluster", "UpToDate")
+	cluster.AssertReady[v1alpha1.K0sUpgrade]("cluster", "Done")
 	if plan := getPlan(t.Context(), cluster); plan != nil {
 		t.Errorf("an autopilot Plan %s exists, want none", planID(plan))
 	}

@@ -26,6 +26,11 @@
               "type": "string"
             },
             {
+              "jsonPath": ".status.progress",
+              "name": "Progress",
+              "type": "string"
+            },
+            {
               "jsonPath": ".spec.version",
               "name": "Version",
               "type": "string"
@@ -294,6 +299,10 @@
                       "description": "ObservedGeneration is the generation of the spec that the operator last reconciled.",
                       "format": "int64",
                       "type": "integer"
+                    },
+                    "progress": {
+                      "description": "Progress is the number of nodes the running autopilot Plan has updated, out of all its nodes, such as 2/4.",
+                      "type": "string"
                     },
                     "selector": {
                       "description": "Selector selects the pods of the resource. The framework writes it for a resource that has Spec.Replicas and Status.Replicas, so HPA can scale it.",

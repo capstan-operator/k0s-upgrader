@@ -19,14 +19,30 @@ import (
 const (
 	progressing = "Progressing"
 	poll        = time.Minute
+
+	noControlNodes = "no ControlNode reports a k0s version"
+)
+
+const (
+	reasonDone          = "Done"
+	reasonScheduled     = "Scheduled"
+	reasonPaused        = "Paused"
+	reasonUpgrading     = "Upgrading"
+	reasonFailed        = "Failed"
+	reasonBlocked       = "Blocked"
+	reasonMisconfigured = "Misconfigured"
+	reasonUnknown       = "Unknown"
 )
 
 // Reconcile drives the autopilot Plan that moves the cluster to the version of a K0sUpgrade.
 func Reconcile(r *operator.Request, upgrade *v1alpha1.K0sUpgrade) *operator.Result {
 	want, err := parseVersion(upgrade.Spec.Version)
 	if err != nil {
-		return operator.NotReady("Refused", err)
+		setProgressing(upgrade, metav1.ConditionFalse, reasonMisconfigured, err.Error())
+
+		return operator.NotReady(reasonMisconfigured, err)
 	}
+	upgrade.Status.Progress = ""
 
 	controllers, err := controlPlaneVersions(r)
 	if err != nil {
@@ -34,9 +50,9 @@ func Reconcile(r *operator.Request, upgrade *v1alpha1.K0sUpgrade) *operator.Resu
 	}
 	current, found := lowest(controllers)
 	if !found {
-		setProgressing(upgrade, metav1.ConditionFalse, "NoControlNodes", "no ControlNode reports a k0s version")
+		setProgressing(upgrade, metav1.ConditionFalse, reasonUnknown, noControlNodes)
 
-		return operator.NotReadyf("NoControlNodes", "no ControlNode reports a k0s version").RequeueAfter(poll)
+		return operator.NotReadyf(reasonUnknown, noControlNodes).RequeueAfter(poll)
 	}
 	upgrade.Status.Version = current.String()
 
@@ -47,13 +63,13 @@ func Reconcile(r *operator.Request, upgrade *v1alpha1.K0sUpgrade) *operator.Resu
 
 	switch {
 	case want.compare(current) == 0:
-		setProgressing(upgrade, metav1.ConditionFalse, "UpToDate", "the cluster runs "+current.String())
+		setProgressing(upgrade, metav1.ConditionFalse, reasonDone, "the cluster runs "+current.String())
 
-		return operator.Apply().Keep().Ready("UpToDate", "the cluster runs %s", current)
+		return operator.Apply().Keep().Ready(reasonDone, "the cluster runs %s", current)
 	case want.compare(current) < 0:
-		return refuse(upgrade, "%s is a downgrade from %s", want, current)
+		return block(upgrade, "%s is a downgrade from %s", want, current)
 	case kubelet != nil && want.minor > kubelet[1]+1:
-		return refuse(upgrade, "%s skips a minor version: the lowest kubelet is v%d.%d", want, kubelet[0], kubelet[1])
+		return block(upgrade, "%s skips a minor version: the lowest kubelet is v%d.%d", want, kubelet[0], kubelet[1])
 	}
 
 	return plan(r, upgrade)
@@ -66,15 +82,22 @@ func plan(r *operator.Request, upgrade *v1alpha1.K0sUpgrade) *operator.Result {
 	}
 
 	desired := planID(upgrade.Spec.Version)
-	switch {
-	case existing != nil && planVersion(existing) == desired && failedPlanStates[planState(existing)]:
-		state := planState(existing)
-		setProgressing(upgrade, metav1.ConditionFalse, "PlanFailed", "the autopilot Plan is in state "+state)
-
-		return operator.NotReadyf("PlanFailed", "the autopilot Plan is in state %s", state)
-	case existing != nil && planState(existing) != "Completed" && !failedPlanStates[planState(existing)]:
-		return upgrading(upgrade, operator.NotReadyf("Upgrading", "the autopilot Plan is in state %q", planState(existing)).RequeueAfter(poll))
+	ours := existing != nil && planVersion(existing) == desired
+	if ours {
+		upgrade.Status.Progress = progressOf(existing)
 	}
+
+	switch {
+	case ours && isFaulty(existing):
+		reason, message := faultOf(existing)
+		setProgressing(upgrade, metav1.ConditionFalse, reason, message)
+
+		return operator.NotReadyf(reason, "%s", message)
+	case existing != nil && !isFaulty(existing) && planState(existing) != planCompleted:
+		return upgrading(upgrade, operator.NotReadyf(reasonUpgrading, "the autopilot Plan is in state %q", planState(existing)).RequeueAfter(poll))
+	}
+
+	upgrade.Status.Progress = ""
 
 	if held := hold(r, upgrade); held != nil {
 		return held
@@ -88,15 +111,15 @@ func plan(r *operator.Request, upgrade *v1alpha1.K0sUpgrade) *operator.Result {
 }
 
 func upgrading(upgrade *v1alpha1.K0sUpgrade, result *operator.Result) *operator.Result {
-	setProgressing(upgrade, metav1.ConditionTrue, "Upgrading", "the autopilot Plan is moving the cluster to "+upgrade.Spec.Version)
+	setProgressing(upgrade, metav1.ConditionTrue, reasonUpgrading, "the autopilot Plan is moving the cluster to "+upgrade.Spec.Version)
 
 	return result
 }
 
-func refuse(upgrade *v1alpha1.K0sUpgrade, format string, args ...any) *operator.Result {
-	setProgressing(upgrade, metav1.ConditionFalse, "Refused", fmt.Sprintf(format, args...))
+func block(upgrade *v1alpha1.K0sUpgrade, format string, args ...any) *operator.Result {
+	setProgressing(upgrade, metav1.ConditionFalse, reasonBlocked, fmt.Sprintf(format, args...))
 
-	return operator.NotReadyf("Refused", format, args...)
+	return operator.NotReadyf(reasonBlocked, format, args...)
 }
 
 func setProgressing(upgrade *v1alpha1.K0sUpgrade, status metav1.ConditionStatus, reason, message string) {

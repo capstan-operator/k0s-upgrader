@@ -78,7 +78,7 @@ func TestTheStatusVersionIsTheLowestControlNodeVersion(t *testing.T) {
 func TestAClusterAtTheWantedVersionIsReadyAndNotProgressingAndGetsNoPlan(t *testing.T) {
 	upgrade, outcome := reconcile(t, "v1.34.3+k0s.0", controlNode("a", "v1.34.3+k0s.0"), worker("w", "v1.34.3+k0s"))
 
-	outcome.AssertReady("UpToDate")
+	outcome.AssertReady("Done")
 	if progressingOf(t, upgrade).Status != metav1.ConditionFalse {
 		t.Errorf("Progressing = %s, want False", progressingOf(t, upgrade).Status)
 	}
@@ -90,7 +90,7 @@ func TestAClusterAtTheWantedVersionIsReadyAndNotProgressingAndGetsNoPlan(t *test
 func TestAWantedVersionBelowTheRunningOneIsRefusedAsADowngrade(t *testing.T) {
 	upgrade, outcome := reconcile(t, "v1.34.2+k0s.0", controlNode("a", "v1.34.3+k0s.0"))
 
-	outcome.AssertNotReady("Refused")
+	outcome.AssertNotReady("Blocked")
 	if message := outcome.Result.Readiness().Message; !strings.Contains(message, "downgrade") {
 		t.Errorf("message = %q, want it to mention a downgrade", message)
 	}
@@ -111,7 +111,7 @@ func TestANewerBuildOfTheSamePatchCreatesAPlanBecauseBuildNumbersCompareNumerica
 func TestAWantedMinorMoreThanOneAboveTheLowestKubeletIsRefusedAsAMinorSkip(t *testing.T) {
 	_, outcome := reconcile(t, "v1.35.0+k0s.0", controlNode("a", "v1.34.3+k0s.0"), worker("w", "v1.33.9+k0s"))
 
-	outcome.AssertNotReady("Refused")
+	outcome.AssertNotReady("Blocked")
 	if message := outcome.Result.Readiness().Message; !strings.Contains(message, "minor") {
 		t.Errorf("message = %q, want it to mention the minor skip", message)
 	}
@@ -138,11 +138,49 @@ func TestARunningPlanKeepsTheUpgradeProgressingAndIsRequeued(t *testing.T) {
 	}
 }
 
-func TestAFailedPlanForTheWantedVersionIsReportedWithItsStateAndNotRetried(t *testing.T) {
-	for _, state := range []string{"ApplyFailed", "IncompleteTargets", "Restricted", "Warning"} {
+func planWithNodes(id, state string, controllers, workers []any, description string) *unstructured.Unstructured {
+	p := plan(id, state)
+	command := map[string]any{"id": int64(0), "state": state, "k0supdate": map[string]any{"controllers": controllers, "workers": workers}}
+	if description != "" {
+		command["description"] = description
+	}
+	_ = unstructured.SetNestedSlice(p.Object, []any{command}, "status", "commands")
+
+	return p
+}
+
+func signal(name, state string) any { return map[string]any{"name": name, "state": state} }
+
+func TestEachAutopilotPlanStateMapsToItsReason(t *testing.T) {
+	cases := map[string]string{
+		"SchedulableWait":     "Upgrading",
+		"Schedulable":         "Upgrading",
+		"Warning":             "Blocked",
+		"IncompleteTargets":   "Misconfigured",
+		"Restricted":          "Misconfigured",
+		"ApplyFailed":         "Failed",
+		"MissingSignalNode":   "Failed",
+		"InconsistentTargets": "Failed",
+	}
+	for state, reason := range cases {
+		t.Run(state, func(t *testing.T) {
+			_, outcome := reconcile(t, "v1.34.3+k0s.0", controlNode("a", "v1.34.2+k0s.0"), plan("upgrade-v1.34.3+k0s.0", state))
+
+			outcome.AssertNotReady(reason)
+		})
+	}
+}
+
+func TestACompletedPlanWithMatchingVersionsIsDone(t *testing.T) {
+	_, outcome := reconcile(t, "v1.34.3+k0s.0", controlNode("a", "v1.34.3+k0s.0"), plan("upgrade-v1.34.3+k0s.0", "Completed"))
+
+	outcome.AssertReady("Done")
+}
+
+func TestAFailedPlanForTheWantedVersionNamesItsStateAndIsNotRetried(t *testing.T) {
+	for _, state := range []string{"ApplyFailed", "MissingSignalNode", "InconsistentTargets", "IncompleteTargets", "Restricted", "Warning"} {
 		upgrade, outcome := reconcile(t, "v1.34.3+k0s.0", controlNode("a", "v1.34.2+k0s.0"), plan("upgrade-v1.34.3+k0s.0", state))
 
-		outcome.AssertNotReady("PlanFailed")
 		if message := outcome.Result.Readiness().Message; !strings.Contains(message, state) {
 			t.Errorf("state %s: message = %q, want it to name the state", state, message)
 		}
@@ -152,6 +190,58 @@ func TestAFailedPlanForTheWantedVersionIsReportedWithItsStateAndNotRetried(t *te
 		if progressingOf(t, upgrade).Status != metav1.ConditionFalse {
 			t.Errorf("state %s: Progressing = %s, want False", state, progressingOf(t, upgrade).Status)
 		}
+	}
+}
+
+func TestAFailedPlanNamesTheFirstNodeThatFailed(t *testing.T) {
+	failed := planWithNodes("upgrade-v1.34.3+k0s.0", "ApplyFailed",
+		[]any{signal("c1", "SignalCompleted")}, []any{signal("sol", "SignalPending"), signal("luna", "SignalApplyFailed"), signal("lune", "SignalMissingNode")}, "")
+	_, outcome := reconcile(t, "v1.34.3+k0s.0", controlNode("a", "v1.34.2+k0s.0"), failed)
+
+	if message := outcome.Result.Readiness().Message; message != "autopilot Plan is ApplyFailed: luna SignalApplyFailed" {
+		t.Errorf("message = %q", message)
+	}
+}
+
+func TestABlockedPlanShowsTheCommandDescription(t *testing.T) {
+	warned := planWithNodes("upgrade-v1.34.3+k0s.0", "Warning", nil, nil, "pre-update check failed")
+	_, outcome := reconcile(t, "v1.34.3+k0s.0", controlNode("a", "v1.34.2+k0s.0"), warned)
+
+	if message := outcome.Result.Readiness().Message; message != "autopilot Plan is Warning: pre-update check failed" {
+		t.Errorf("message = %q", message)
+	}
+}
+
+func TestProgressCountsTheCompletedNodesOutOfAllTargets(t *testing.T) {
+	running := planWithNodes("upgrade-v1.34.3+k0s.0", "Schedulable",
+		[]any{signal("c1", "SignalCompleted")},
+		[]any{signal("w1", "SignalCompleted"), signal("w2", "SignalPending"), signal("w3", "SignalPending")}, "")
+	upgrade, _ := reconcile(t, "v1.34.3+k0s.0", controlNode("a", "v1.34.2+k0s.0"), running)
+
+	if upgrade.Status.Progress != "2/4" {
+		t.Errorf("Progress = %q, want 2/4", upgrade.Status.Progress)
+	}
+}
+
+func TestProgressIsEmptyWithoutAPlanForTheWantedVersion(t *testing.T) {
+	other := planWithNodes("upgrade-v1.34.1+k0s.0", "Schedulable", []any{signal("c1", "SignalCompleted")}, nil, "")
+	upgrade, _ := reconcile(t, "v1.34.3+k0s.0", controlNode("a", "v1.34.2+k0s.0"), other)
+	if upgrade.Status.Progress != "" {
+		t.Errorf("Progress = %q, want empty for another version's Plan", upgrade.Status.Progress)
+	}
+
+	done, _ := reconcile(t, "v1.34.3+k0s.0", controlNode("a", "v1.34.3+k0s.0"))
+	if done.Status.Progress != "" {
+		t.Errorf("Progress = %q, want empty when done", done.Status.Progress)
+	}
+}
+
+func TestAVersionThatDoesNotParseIsMisconfigured(t *testing.T) {
+	upgrade, outcome := reconcile(t, "latest", controlNode("a", "v1.34.3+k0s.0"))
+
+	outcome.AssertNotReady("Misconfigured")
+	if progressingOf(t, upgrade).Reason != "Misconfigured" {
+		t.Errorf("Progressing reason = %q, want Misconfigured", progressingOf(t, upgrade).Reason)
 	}
 }
 
@@ -220,7 +310,7 @@ func TestThePlanUpgradesOneControllerAtATimeThenOneWorkerAtATimeSkippingTheContr
 func TestAClusterWithNoControlNodeVersionIsNotReadyAndIsPolled(t *testing.T) {
 	_, outcome := reconcile(t, "v1.34.3+k0s.0")
 
-	outcome.AssertNotReady("NoControlNodes")
+	outcome.AssertNotReady("Unknown")
 	if outcome.RequeueAfter() == 0 {
 		t.Error("requeue = 0, want a requeue")
 	}
