@@ -78,10 +78,7 @@ func TestTheStatusVersionIsTheLowestControlNodeVersion(t *testing.T) {
 func TestAClusterAtTheWantedVersionIsReadyAndNotProgressingAndGetsNoPlan(t *testing.T) {
 	upgrade, outcome := reconcile(t, "v1.34.3+k0s.0", controlNode("a", "v1.34.3+k0s.0"), worker("w", "v1.34.3+k0s"))
 
-	ready := outcome.Result.Readiness()
-	if ready == nil || !ready.Ready || ready.Reason != "UpToDate" {
-		t.Errorf("Readiness() = %+v, want ready with reason UpToDate", ready)
-	}
+	outcome.AssertReady("UpToDate")
 	if progressingOf(t, upgrade).Status != metav1.ConditionFalse {
 		t.Errorf("Progressing = %s, want False", progressingOf(t, upgrade).Status)
 	}
@@ -93,9 +90,9 @@ func TestAClusterAtTheWantedVersionIsReadyAndNotProgressingAndGetsNoPlan(t *test
 func TestAWantedVersionBelowTheRunningOneIsRefusedAsADowngrade(t *testing.T) {
 	upgrade, outcome := reconcile(t, "v1.34.2+k0s.0", controlNode("a", "v1.34.3+k0s.0"))
 
-	ready := outcome.Result.Readiness()
-	if ready == nil || ready.Ready || ready.Reason != "Refused" || !strings.Contains(ready.Message, "downgrade") {
-		t.Errorf("Readiness() = %+v, want not ready, Refused, mentioning a downgrade", ready)
+	outcome.AssertNotReady("Refused")
+	if message := outcome.Result.Readiness().Message; !strings.Contains(message, "downgrade") {
+		t.Errorf("message = %q, want it to mention a downgrade", message)
 	}
 	if len(outcome.Result.Applied()) != 0 {
 		t.Errorf("applied %d objects, want none", len(outcome.Result.Applied()))
@@ -114,9 +111,9 @@ func TestANewerBuildOfTheSamePatchCreatesAPlanBecauseBuildNumbersCompareNumerica
 func TestAWantedMinorMoreThanOneAboveTheLowestKubeletIsRefusedAsAMinorSkip(t *testing.T) {
 	_, outcome := reconcile(t, "v1.35.0+k0s.0", controlNode("a", "v1.34.3+k0s.0"), worker("w", "v1.33.9+k0s"))
 
-	ready := outcome.Result.Readiness()
-	if ready == nil || ready.Ready || ready.Reason != "Refused" || !strings.Contains(ready.Message, "minor") {
-		t.Errorf("Readiness() = %+v, want not ready, Refused, mentioning the minor skip", ready)
+	outcome.AssertNotReady("Refused")
+	if message := outcome.Result.Readiness().Message; !strings.Contains(message, "minor") {
+		t.Errorf("message = %q, want it to mention the minor skip", message)
 	}
 	if len(outcome.Result.Applied()) != 0 {
 		t.Errorf("applied %d objects, want none", len(outcome.Result.Applied()))
@@ -132,10 +129,7 @@ func TestAWantedMinorOneAboveTheLowestKubeletIsAllowed(t *testing.T) {
 func TestARunningPlanKeepsTheUpgradeProgressingAndIsRequeued(t *testing.T) {
 	upgrade, outcome := reconcile(t, "v1.34.3+k0s.0", controlNode("a", "v1.34.2+k0s.0"), plan("upgrade-v1.34.3+k0s.0", "SchedulableWait"))
 
-	ready := outcome.Result.Readiness()
-	if ready == nil || ready.Ready || ready.Reason != "Upgrading" {
-		t.Errorf("Readiness() = %+v, want not ready with reason Upgrading", ready)
-	}
+	outcome.AssertNotReady("Upgrading")
 	if progressingOf(t, upgrade).Status != metav1.ConditionTrue || progressingOf(t, upgrade).Reason != "Upgrading" {
 		t.Errorf("Progressing = %+v, want True with reason Upgrading", progressingOf(t, upgrade))
 	}
@@ -148,9 +142,9 @@ func TestAFailedPlanForTheWantedVersionIsReportedWithItsStateAndNotRetried(t *te
 	for _, state := range []string{"ApplyFailed", "IncompleteTargets", "Restricted", "Warning"} {
 		upgrade, outcome := reconcile(t, "v1.34.3+k0s.0", controlNode("a", "v1.34.2+k0s.0"), plan("upgrade-v1.34.3+k0s.0", state))
 
-		ready := outcome.Result.Readiness()
-		if ready == nil || ready.Ready || ready.Reason != "PlanFailed" || !strings.Contains(ready.Message, state) {
-			t.Errorf("state %s: Readiness() = %+v, want not ready, PlanFailed, naming the state", state, ready)
+		outcome.AssertNotReady("PlanFailed")
+		if message := outcome.Result.Readiness().Message; !strings.Contains(message, state) {
+			t.Errorf("state %s: message = %q, want it to name the state", state, message)
 		}
 		if len(outcome.Result.Applied()) != 0 || len(outcome.Result.Deleted()) != 0 {
 			t.Errorf("state %s: applied %d, deleted %d, want no retry", state, len(outcome.Result.Applied()), len(outcome.Result.Deleted()))
@@ -226,8 +220,8 @@ func TestThePlanUpgradesOneControllerAtATimeThenOneWorkerAtATimeSkippingTheContr
 func TestAClusterWithNoControlNodeVersionIsNotReadyAndIsPolled(t *testing.T) {
 	_, outcome := reconcile(t, "v1.34.3+k0s.0")
 
-	ready := outcome.Result.Readiness()
-	if ready == nil || ready.Ready || ready.Reason != "NoControlNodes" || outcome.RequeueAfter() == 0 {
-		t.Errorf("Readiness() = %+v, requeue %s, want not ready NoControlNodes and a requeue", ready, outcome.RequeueAfter())
+	outcome.AssertNotReady("NoControlNodes")
+	if outcome.RequeueAfter() == 0 {
+		t.Error("requeue = 0, want a requeue")
 	}
 }
