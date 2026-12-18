@@ -2,9 +2,8 @@ package k0supgrade
 
 import (
 	"fmt"
+	"slices"
 	"strings"
-
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/capstan-operator/k0s-upgrader/api/autopilot"
 	"github.com/capstan-operator/k0s-upgrader/api/v1alpha1"
@@ -44,88 +43,63 @@ func planID(version string) string { return "upgrade-" + version }
 func buildPlan(spec v1alpha1.K0sUpgradeSpec) *autopilot.Plan {
 	version := spec.Version
 	escaped := strings.ReplaceAll(version, "+", "%2B")
-	urls := map[string]any{}
+	platformURLs := map[string]autopilot.Platform{}
 	for platform, arch := range platforms {
-		urls[platform] = map[string]any{
-			"url": "https://github.com/k0sproject/k0s/releases/download/" + escaped + "/k0s-" + escaped + "-" + arch,
+		platformURLs[platform] = autopilot.Platform{
+			URL: "https://github.com/k0sproject/k0s/releases/download/" + escaped + "/k0s-" + escaped + "-" + arch,
 		}
 	}
 
-	plan := &autopilot.Plan{Object: map[string]any{
-		"spec": map[string]any{
-			"id":        planID(version),
-			"timestamp": "now",
-			"commands": []any{map[string]any{
-				"k0supdate": map[string]any{
-					"version":   version,
-					"platforms": urls,
-					"targets": map[string]any{
-						"controllers": target(spec.Targets.Controllers.Discovery, map[string]any{}, 1),
-						"workers":     target(spec.Targets.Workers.Discovery, map[string]any{"labels": workerLabels}, workerConcurrency(spec)),
-					},
+	return &autopilot.Plan{
+		Name: planName,
+		Spec: autopilot.PlanSpec{
+			ID:        planID(version),
+			Timestamp: "now",
+			Commands: []autopilot.PlanCommand{{K0sUpdate: &autopilot.K0sUpdate{
+				Version:   version,
+				Platforms: platformURLs,
+				Targets: autopilot.Targets{
+					Controllers: target(spec.Targets.Controllers.Discovery, autopilot.SelectorDiscovery{}, 1),
+					Workers:     target(spec.Targets.Workers.Discovery, autopilot.SelectorDiscovery{Labels: workerLabels}, workerConcurrency(spec)),
 				},
-			}},
+			}}},
 		},
-	}}
-	plan.SetName(planName)
-
-	return plan
+	}
 }
 
 func workerConcurrency(spec v1alpha1.K0sUpgradeSpec) int64 {
 	return int64(max(spec.Targets.Workers.Limits.Concurrent, 1))
 }
 
-func target(discovery v1alpha1.Discovery, defaultSelector map[string]any, concurrent int64) map[string]any {
-	return map[string]any{
-		"discovery": discoveryOf(discovery, defaultSelector),
-		"limits":    map[string]any{"concurrent": concurrent},
+func target(discovery v1alpha1.Discovery, defaultSelector autopilot.SelectorDiscovery, concurrent int64) autopilot.Target {
+	return autopilot.Target{
+		Discovery: discoveryOf(discovery, defaultSelector),
+		Limits:    autopilot.Limits{Concurrent: concurrent},
 	}
 }
 
-func discoveryOf(discovery v1alpha1.Discovery, defaultSelector map[string]any) map[string]any {
+func discoveryOf(discovery v1alpha1.Discovery, defaultSelector autopilot.SelectorDiscovery) autopilot.Discovery {
 	switch {
 	case discovery.Static != nil:
-		nodes := make([]any, len(discovery.Static.Nodes))
-		for i, node := range discovery.Static.Nodes {
-			nodes[i] = node
-		}
-
-		return map[string]any{"static": map[string]any{"nodes": nodes}}
+		return autopilot.Discovery{Static: &autopilot.StaticDiscovery{Nodes: slices.Clone(discovery.Static.Nodes)}}
 	case discovery.Selector != nil:
-		selector := map[string]any{}
-		if discovery.Selector.Labels != "" {
-			selector["labels"] = discovery.Selector.Labels
-		}
-		if discovery.Selector.Fields != "" {
-			selector["fields"] = discovery.Selector.Fields
-		}
-
-		return map[string]any{"selector": selector}
+		return autopilot.Discovery{Selector: &autopilot.SelectorDiscovery{Labels: discovery.Selector.Labels, Fields: discovery.Selector.Fields}}
 	}
 
-	return map[string]any{"selector": defaultSelector}
+	return autopilot.Discovery{Selector: &defaultSelector}
 }
 
-func planState(plan *unstructured.Unstructured) string {
-	state, _, _ := unstructured.NestedString(plan.Object, "status", "state")
+func planState(plan *autopilot.Plan) string { return plan.Status.State }
 
-	return state
-}
+func planVersion(plan *autopilot.Plan) string { return plan.Spec.ID }
 
-func planVersion(plan *unstructured.Unstructured) string {
-	id, _, _ := unstructured.NestedString(plan.Object, "spec", "id")
-
-	return id
-}
-
-func isFaulty(plan *unstructured.Unstructured) bool {
+func isFaulty(plan *autopilot.Plan) bool {
 	_, faulty := faultyPlanReasons[planState(plan)]
 
 	return faulty
 }
 
-func faultOf(plan *unstructured.Unstructured) (reason, message string) {
+func faultOf(plan *autopilot.Plan) (reason, message string) {
 	state := planState(plan)
 	message = "autopilot Plan is " + state
 	detail := firstFaultyNode(plan)
@@ -139,29 +113,27 @@ func faultOf(plan *unstructured.Unstructured) (reason, message string) {
 	return faultyPlanReasons[state], message
 }
 
-func firstFaultyNode(plan *unstructured.Unstructured) string {
+func firstFaultyNode(plan *autopilot.Plan) string {
 	for _, node := range planNodes(plan) {
-		name, _, _ := unstructured.NestedString(node, "name")
-		state, _, _ := unstructured.NestedString(node, "state")
-		if faultyNodeStates[state] {
-			return fmt.Sprintf("%s %s", name, state)
+		if faultyNodeStates[node.State] {
+			return fmt.Sprintf("%s %s", node.Name, node.State)
 		}
 	}
 
 	return ""
 }
 
-func commandDescription(plan *unstructured.Unstructured) string {
-	for _, command := range planCommands(plan) {
-		if description, _, _ := unstructured.NestedString(command, "description"); description != "" {
-			return description
+func commandDescription(plan *autopilot.Plan) string {
+	for _, command := range plan.Status.Commands {
+		if command.Description != "" {
+			return command.Description
 		}
 	}
 
 	return ""
 }
 
-func progressOf(plan *unstructured.Unstructured) string {
+func progressOf(plan *autopilot.Plan) string {
 	nodes := planNodes(plan)
 	if len(nodes) == 0 {
 		return ""
@@ -169,7 +141,7 @@ func progressOf(plan *unstructured.Unstructured) string {
 
 	done := 0
 	for _, node := range nodes {
-		if state, _, _ := unstructured.NestedString(node, "state"); state == signalCompleted {
+		if node.State == signalCompleted {
 			done++
 		}
 	}
@@ -177,29 +149,14 @@ func progressOf(plan *unstructured.Unstructured) string {
 	return fmt.Sprintf("%d/%d", done, len(nodes))
 }
 
-func planCommands(plan *unstructured.Unstructured) []map[string]any {
-	commands, _, _ := unstructured.NestedSlice(plan.Object, "status", "commands")
-	result := make([]map[string]any, 0, len(commands))
-	for _, command := range commands {
-		if m, ok := command.(map[string]any); ok {
-			result = append(result, m)
+func planNodes(plan *autopilot.Plan) []autopilot.NodeStatus {
+	var nodes []autopilot.NodeStatus
+	for _, command := range plan.Status.Commands {
+		if command.K0sUpdate == nil {
+			continue
 		}
-	}
-
-	return result
-}
-
-func planNodes(plan *unstructured.Unstructured) []map[string]any {
-	var nodes []map[string]any
-	for _, command := range planCommands(plan) {
-		for _, group := range []string{"controllers", "workers"} {
-			targets, _, _ := unstructured.NestedSlice(command, "k0supdate", group)
-			for _, target := range targets {
-				if m, ok := target.(map[string]any); ok {
-					nodes = append(nodes, m)
-				}
-			}
-		}
+		nodes = append(nodes, command.K0sUpdate.Controllers...)
+		nodes = append(nodes, command.K0sUpdate.Workers...)
 	}
 
 	return nodes

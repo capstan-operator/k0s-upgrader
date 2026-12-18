@@ -3,9 +3,10 @@ module github.com/capstan-operator/k0s-upgrader
 go 1.27
 
 require (
-	github.com/capstan-operator/capstan v0.1.17
+	github.com/capstan-operator/capstan v0.1.19
 	k8s.io/api v0.37.3
 	k8s.io/apimachinery v0.37.3
+	k8s.io/client-go v0.37.3
 	sigs.k8s.io/controller-runtime v0.25.3
 )
 
@@ -124,7 +125,6 @@ require (
 	gopkg.in/yaml.v2 v2.4.0 // indirect
 	k8s.io/apiextensions-apiserver v0.37.3 // indirect
 	k8s.io/apiserver v0.37.3 // indirect
-	k8s.io/client-go v0.37.3 // indirect
 	k8s.io/component-base v0.37.3 // indirect
 	k8s.io/klog/v2 v2.140.0 // indirect
 	k8s.io/kube-openapi v0.0.0-20260721132016-d427ff9ee9ad // indirect

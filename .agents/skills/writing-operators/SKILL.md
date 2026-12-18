@@ -66,6 +66,8 @@ Resources: []operator.Kind{
 },
 ```
 
+For a kind whose CRD another project ships, list `operator.KindOf(gv, &Kind{})` in `Requires`, not in `Resources`. It joins the scheme, so `Owns` and the RBAC work, and no CRD is written. `run` and `dev` fail at start when the cluster does not serve it.
+
 A kind that a controller names and that is missing from `Resources` fails at boot, and so does `operatortest.New`. The message shows the line to add. Nothing registers itself in `init()`.
 
 - No generated deepcopy and no `+kubebuilder:` markers. A new field needs nothing else.
@@ -87,6 +89,7 @@ func (s *PostgresSpec) Rules() schema.Rules {
 - A nested struct gets its own `Rules()`. `build` calls it wherever the type is used.
 - `schema.Deprecated("use spec.volume.size")` marks a field you are replacing. Add the new field, read both, remove the old one in the next version.
 - Optional methods on the resource: `ShortNames() []string`, `Columns() []operator.Column`, `Scope() operator.Scope` (return `operator.ClusterScoped`), `Deprecated() string`.
+- `Columns()` is the full list of printer columns after NAME. Without it, a kind with conditions shows `Ready` and `Age`. Build the usual columns with `operator.ReadyColumn()`, `operator.AgeColumn()`, `operator.ReadyReason(name)` and `operator.ReadyMessage(name)`. A `Status` column from `ReadyReason("Status")` shows the reason the reconcile wrote, so pick reasons that read well there.
 - `Spec.Replicas` and `Status.Replicas` turn on the scale subresource.
 
 ## 4. Controllers
@@ -137,6 +140,7 @@ func Reconcile(r *operator.Request, pg *v1.Postgres) *operator.Result {
 | Read other objects | `r.Get[T](name)`, `r.List[T](labels)`, `r.Exists[T](name)` |
 | Require an object the spec points to | `r.Require[T](name)`, missing sets `Ready` false and runs again when it appears |
 | Read across namespaces | `r.Get[T](name, operator.In(ns))` |
+| Read every namespace | `r.List[T](labels, operator.InAllNamespaces())`: `List`, `ListBy` and `ListKind` read every watched namespace, `Get` refuses it |
 | Not ready on purpose | `operator.NotReady("Reason", err)` or `operator.NotReadyf("Reason", "format %s", arg)` |
 | Unexpected failure | `operator.Fail(err)` |
 | Override `Ready` | `result.Ready("Reason", "format")` |

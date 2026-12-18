@@ -8,7 +8,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/capstan-operator/capstan"
 
@@ -76,7 +75,7 @@ func Reconcile(r *operator.Request, upgrade *v1alpha1.K0sUpgrade) *operator.Resu
 }
 
 func plan(r *operator.Request, upgrade *v1alpha1.K0sUpgrade) *operator.Result {
-	existing, err := r.GetKind(autopilot.PlanKind, planName)
+	existing, err := r.Get[autopilot.Plan](planName)
 	if err != nil {
 		return operator.Fail(err)
 	}
@@ -104,7 +103,7 @@ func plan(r *operator.Request, upgrade *v1alpha1.K0sUpgrade) *operator.Result {
 	}
 
 	if existing != nil {
-		return upgrading(upgrade, operator.Delete(&autopilot.Plan{Unstructured: *existing}).RequeueAfter(poll))
+		return upgrading(upgrade, operator.Delete(existing).RequeueAfter(poll))
 	}
 
 	return upgrading(upgrade, operator.Apply(buildPlan(upgrade.Spec)).NotReadyf("Upgrading", "the autopilot Plan %s was created", desired))
@@ -133,20 +132,20 @@ func setProgressing(upgrade *v1alpha1.K0sUpgrade, status metav1.ConditionStatus,
 }
 
 func controlPlaneVersions(r *operator.Request) ([]version, error) {
-	nodes, err := r.ListKind(autopilot.ControlNodeKind, nil)
+	nodes, err := r.List[autopilot.ControlNode](nil)
 	if err != nil {
 		return nil, err
 	}
 
 	var versions []version
 	for _, node := range nodes {
-		reported, _, _ := unstructured.NestedString(node.Object, "status", "k0sVersion")
+		reported := node.Status.K0sVersion
 		if reported == "" {
 			continue
 		}
 		v, err := parseVersion(reported)
 		if err != nil {
-			return nil, fmt.Errorf("ControlNode %s: %w", node.GetName(), err)
+			return nil, fmt.Errorf("ControlNode %s: %w", node.Name, err)
 		}
 		versions = append(versions, v)
 	}

@@ -6,7 +6,6 @@ import (
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -195,24 +194,23 @@ func TestAPausedUpgradeAtTheWantedVersionIsStillUpToDate(t *testing.T) {
 
 func paused2(u *v1alpha1.K0sUpgrade) { u.Spec.Paused = true }
 
-func createdTargets(t *testing.T, modify func(*v1alpha1.K0sUpgradeSpec)) map[string]any {
+func createdTargets(t *testing.T, modify func(*v1alpha1.K0sUpgradeSpec)) autopilot.Targets {
 	t.Helper()
 	_, outcome := reconcileSpec(t, utc(3, 30), modify)
 	created := outcome.Applied[autopilot.Plan]("autopilot")
-	commands, _, _ := unstructured.NestedSlice(created.Object, "spec", "commands")
 
-	return commands[0].(map[string]any)["k0supdate"].(map[string]any)["targets"].(map[string]any)
+	return created.Spec.Commands[0].K0sUpdate.Targets
 }
 
 func TestWithNoTargetsThePlanTargetsEveryControllerAndTheWorkersOneAtATime(t *testing.T) {
-	want := map[string]any{
-		"controllers": map[string]any{
-			"discovery": map[string]any{"selector": map[string]any{}},
-			"limits":    map[string]any{"concurrent": int64(1)},
+	want := autopilot.Targets{
+		Controllers: autopilot.Target{
+			Discovery: autopilot.Discovery{Selector: &autopilot.SelectorDiscovery{}},
+			Limits:    autopilot.Limits{Concurrent: 1},
 		},
-		"workers": map[string]any{
-			"discovery": map[string]any{"selector": map[string]any{"labels": "!node-role.kubernetes.io/control-plane"}},
-			"limits":    map[string]any{"concurrent": int64(1)},
+		Workers: autopilot.Target{
+			Discovery: autopilot.Discovery{Selector: &autopilot.SelectorDiscovery{Labels: "!node-role.kubernetes.io/control-plane"}},
+			Limits:    autopilot.Limits{Concurrent: 1},
 		},
 	}
 
@@ -226,8 +224,8 @@ func TestStaticWorkerNodesReplaceTheDefaultSelector(t *testing.T) {
 		s.Targets.Workers.Discovery.Static = &v1alpha1.StaticDiscovery{Nodes: []string{"w1", "w2"}}
 	})
 
-	want := map[string]any{"static": map[string]any{"nodes": []any{"w1", "w2"}}}
-	if workers := got["workers"].(map[string]any)["discovery"]; !reflect.DeepEqual(workers, want) {
+	want := autopilot.Discovery{Static: &autopilot.StaticDiscovery{Nodes: []string{"w1", "w2"}}}
+	if workers := got.Workers.Discovery; !reflect.DeepEqual(workers, want) {
 		t.Errorf("workers discovery = %v, want %v", workers, want)
 	}
 }
@@ -237,8 +235,8 @@ func TestACustomWorkerSelectorKeepsItsLabelsAndFields(t *testing.T) {
 		s.Targets.Workers.Discovery.Selector = &v1alpha1.SelectorDiscovery{Labels: "pool=batch", Fields: "metadata.name=w1"}
 	})
 
-	want := map[string]any{"selector": map[string]any{"labels": "pool=batch", "fields": "metadata.name=w1"}}
-	if workers := got["workers"].(map[string]any)["discovery"]; !reflect.DeepEqual(workers, want) {
+	want := autopilot.Discovery{Selector: &autopilot.SelectorDiscovery{Labels: "pool=batch", Fields: "metadata.name=w1"}}
+	if workers := got.Workers.Discovery; !reflect.DeepEqual(workers, want) {
 		t.Errorf("workers discovery = %v, want %v", workers, want)
 	}
 }
@@ -249,19 +247,19 @@ func TestACustomControllerDiscoveryIsUsedAndControllersStayAtOneAtATime(t *testi
 		s.Targets.Workers.Limits.Concurrent = 5
 	})
 
-	controllers := got["controllers"].(map[string]any)
-	if want := map[string]any{"static": map[string]any{"nodes": []any{"c1"}}}; !reflect.DeepEqual(controllers["discovery"], want) {
-		t.Errorf("controllers discovery = %v, want %v", controllers["discovery"], want)
+	controllers := got.Controllers
+	if want := (autopilot.Discovery{Static: &autopilot.StaticDiscovery{Nodes: []string{"c1"}}}); !reflect.DeepEqual(controllers.Discovery, want) {
+		t.Errorf("controllers discovery = %v, want %v", controllers.Discovery, want)
 	}
-	if want := map[string]any{"concurrent": int64(1)}; !reflect.DeepEqual(controllers["limits"], want) {
-		t.Errorf("controllers limits = %v, want %v", controllers["limits"], want)
+	if want := (autopilot.Limits{Concurrent: 1}); controllers.Limits != want {
+		t.Errorf("controllers limits = %v, want %v", controllers.Limits, want)
 	}
 }
 
 func TestTheWorkerConcurrencyIsCopiedToThePlan(t *testing.T) {
 	got := createdTargets(t, func(s *v1alpha1.K0sUpgradeSpec) { s.Targets.Workers.Limits.Concurrent = 3 })
 
-	if want := map[string]any{"concurrent": int64(3)}; !reflect.DeepEqual(got["workers"].(map[string]any)["limits"], want) {
-		t.Errorf("workers limits = %v, want %v", got["workers"].(map[string]any)["limits"], want)
+	if want := (autopilot.Limits{Concurrent: 3}); got.Workers.Limits != want {
+		t.Errorf("workers limits = %v, want %v", got.Workers.Limits, want)
 	}
 }
