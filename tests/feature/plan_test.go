@@ -3,7 +3,6 @@ package feature_test
 import (
 	"context"
 	"testing"
-	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -60,18 +59,11 @@ func planID(plan *unstructured.Unstructured) string {
 
 func waitForPlan(t *testing.T, cluster *operatortest.Cluster, id string) *unstructured.Unstructured {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		if plan := getPlan(t.Context(), cluster); plan != nil && planID(plan) == id {
-			t.Cleanup(func() { _ = cluster.Client().Delete(context.WithoutCancel(t.Context()), plan) })
+	cluster.AssertThat[autopilot.Plan]("autopilot", "id "+id, func(p *autopilot.Plan) bool { return planID(&p.Unstructured) == id })
+	plan := getPlan(t.Context(), cluster)
+	t.Cleanup(func() { _ = cluster.Client().Delete(context.WithoutCancel(t.Context()), plan) })
 
-			return plan
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	t.Fatalf("no autopilot Plan with id %s appeared", id)
-
-	return nil
+	return plan
 }
 
 func TestAClusterBehindTheWantedVersionGetsAnAutopilotPlanAndIsMarkedProgressing(t *testing.T) {
@@ -141,7 +133,7 @@ func TestAClusterAlreadyOnTheWantedVersionIsUpToDateAndGetsNoPlan(t *testing.T) 
 
 	cluster.Create(factory.K0sUpgrade())
 
-	cluster.AssertCondition[v1alpha1.K0sUpgrade]("cluster", "Ready", metav1.ConditionTrue, "UpToDate")
+	cluster.AssertReady[v1alpha1.K0sUpgrade]("cluster", "UpToDate")
 	if plan := getPlan(t.Context(), cluster); plan != nil {
 		t.Errorf("an autopilot Plan %s exists, want none", planID(plan))
 	}

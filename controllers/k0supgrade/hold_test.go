@@ -46,10 +46,7 @@ func assertNoWrites(t *testing.T, outcome *operatortest.Outcome) {
 func assertHeld(t *testing.T, upgrade *v1alpha1.K0sUpgrade, outcome *operatortest.Outcome, reason string) {
 	t.Helper()
 	assertNoWrites(t, outcome)
-	ready := outcome.Result.Readiness()
-	if ready == nil || ready.Ready || ready.Reason != reason {
-		t.Errorf("Readiness() = %+v, want not ready with reason %s", ready, reason)
-	}
+	outcome.AssertNotReady(reason)
 	if c := progressingOf(t, upgrade); c.Status != metav1.ConditionFalse || c.Reason != reason {
 		t.Errorf("Progressing = %+v, want False with reason %s", c, reason)
 	}
@@ -185,10 +182,7 @@ func TestAPausedUpgradeAtTheWantedVersionIsStillUpToDate(t *testing.T) {
 	subject := factory.K0sUpgrade(paused2)
 	outcome := operatortest.Reconcile(t, k0supgrade.Reconcile, subject, operatortest.WithObjects(controlNode("a", wanted), worker("w", "v1.34.3+k0s")))
 
-	ready := outcome.Result.Readiness()
-	if ready == nil || !ready.Ready || ready.Reason != "UpToDate" {
-		t.Errorf("Readiness() = %+v, want ready with reason UpToDate", ready)
-	}
+	outcome.AssertReady("UpToDate")
 }
 
 func paused2(u *v1alpha1.K0sUpgrade) { u.Spec.Paused = true }

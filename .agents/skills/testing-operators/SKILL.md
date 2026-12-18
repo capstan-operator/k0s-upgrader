@@ -66,7 +66,7 @@ if got := len(outcome.Result.Applied()); got != 3 {
 | `WithNow(t)` | A fixed clock |
 | `WithExec(command, output)` | A canned answer for `r.Exec` |
 
-`Outcome` has `Applied[T](name)`, `Patched[T](name)`, `Pruned[T]()`, `RequeueAfter()`, `Released()`, `Events()` and `Result.Readiness()`. Call a webhook handler directly with `operator.NewRequest(obj).Reading(objs...)`.
+`Outcome` has `Applied[T](name)`, `Patched[T](name)`, `Pruned[T]()`, `RequeueAfter()`, `Released()`, `Events()`, `AssertReady(reason)` and `AssertNotReady(reason)`. Use the two asserts instead of reading `Result.Readiness()` field by field: `outcome.AssertNotReady(postgres.ReasonPaused)`. Call a webhook handler directly with `operator.NewRequest(obj).Reading(objs...)`.
 
 ## 3. Feature Tests Against a Test API Server
 
@@ -88,17 +88,19 @@ cluster.AssertThat[appsv1.StatefulSet]("orders", "2 replicas", func(s *appsv1.St
 | --- | --- |
 | Create, read, change, delete | `Create`, `Get[T]`, `Update[T]`, `UpdateStatus[T]`, `Delete[T]` |
 | Wait for a state | `AssertExists[T]`, `AssertMissing[T]`, `AssertThat[T](name, what, fn)` |
-| Conditions and events | `AssertCondition[T](name, "Ready", metav1.ConditionFalse, "Reason")`, `AssertEvent(name, operator.Normal, "Reason")` |
+| Ready | `AssertReady[T](name, reason)`, `AssertNotReady[T](name, reason)` |
+| The operator handled the last change | `AssertReconciled[T](name)` |
+| Other conditions and events | `AssertCondition[T](name, "Type", metav1.ConditionTrue, "Reason")`, `AssertEvent(name, operator.Normal, "Reason")` |
 | What a reconcile read, applied and pruned | `cluster.Operator().Explain[T](name)`, `cluster.Operator().AssertTrace[T](name, what, check)` |
 | Rules and webhooks refuse | `AssertCreateRejected(obj, text)`, `AssertUpdateRejected[T](name, text, change)` |
-| Metrics | `Operator().AssertMetric("postgres_backups_total", 1)` |
+| Metrics | `Operator().AssertMetric("postgres_backups_total", 1)`, `Operator().AssertNoMetric("bucket_used_bytes")` after `Delete` |
 | Commands | `Operator().Command("about").AssertSuccess().AssertRow("Name", "app")` |
 | Clock | `FreezeTime()`, `Travel(d)`, `TravelTo(time)` |
 | Pod logs | `Pod("postgres-0").Logs("ready")` |
 | Pod commands | `Pod("postgres-0").Answers("pg_isready", "accepting connections")` |
 | Outside systems | `http, fake := operatortest.HTTP(t)`, then `fake.Respond(...)` and `fake.AssertSentCount(1)` |
 
-Assertions poll until the state holds or the timeout ends. Never sleep. Raise the timeout with `operatortest.Timeout(d)`.
+Assertions poll until the state holds or the timeout ends. Never sleep. To wait until the operator saw a spec change before you change something else, use `AssertReconciled[T](name)`. Raise the timeout with `operatortest.Timeout(d)`.
 
 ## 4. Services in a Test
 

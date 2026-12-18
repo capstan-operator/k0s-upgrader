@@ -13,5 +13,5 @@ func TestTheOperatorStartsAndItsCachesSyncWhenTheAutopilotCRDsArePresent(t *test
 
 	cluster.Create(factory.K0sUpgrade())
 
-	cluster.AssertCondition[v1alpha1.K0sUpgrade]("cluster", "Ready", "False")
+	cluster.AssertNotReady[v1alpha1.K0sUpgrade]("cluster", "NoControlNodes")
 }
