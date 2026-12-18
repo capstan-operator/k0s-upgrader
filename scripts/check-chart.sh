@@ -14,7 +14,7 @@ helm template k0s-upgrader chart --namespace k0s-upgrader | kubeconform -strict 
 
 mkdir "$work/schemas"
 for crd in chart/crds/*.yaml; do
-  kind="$(yq '.spec.names.kind' "$crd")"
+  kind="$(yq '.spec.names.kind | downcase' "$crd")"
   group="$(yq '.spec.group' "$crd")"
   version="$(yq '.spec.versions[0].name' "$crd")"
   yq -o=json '.spec.versions[0].schema.openAPIV3Schema' "$crd" |
