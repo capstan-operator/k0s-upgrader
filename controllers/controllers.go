@@ -10,8 +10,8 @@ import (
 	"github.com/capstan-operator/k0s-upgrader/controllers/k0supgrade"
 )
 
-// Controllers lists the controllers.
-func Controllers(c *operator.Router, cfg *operator.Config) {
+// All lists the controllers.
+func All(c *operator.Router, cfg *operator.Config) {
 	c.Reconcile(k0supgrade.Reconcile).
 		Watches[corev1.Node]().
 		WatchesKind(autopilot.ControlNodeKind, autopilot.PlanKind)

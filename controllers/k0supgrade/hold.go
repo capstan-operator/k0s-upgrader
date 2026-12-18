@@ -16,7 +16,7 @@ func hold(r *operator.Request, upgrade *v1alpha1.K0sUpgrade) *operator.Result {
 	if upgrade.Spec.Paused {
 		setProgressing(upgrade, metav1.ConditionFalse, "Paused", "the upgrade is paused")
 
-		return operator.NotReady("Paused", "the upgrade is paused")
+		return operator.NotReadyf("Paused", "the upgrade is paused")
 	}
 
 	if upgrade.Spec.Window == nil {
@@ -27,7 +27,7 @@ func hold(r *operator.Request, upgrade *v1alpha1.K0sUpgrade) *operator.Result {
 	if err != nil {
 		setProgressing(upgrade, metav1.ConditionFalse, "InvalidWindow", err.Error())
 
-		return operator.NotReady("InvalidWindow", "%s", err)
+		return operator.NotReady("InvalidWindow", err)
 	}
 	if wait == 0 {
 		return nil
@@ -35,7 +35,7 @@ func hold(r *operator.Request, upgrade *v1alpha1.K0sUpgrade) *operator.Result {
 
 	setProgressing(upgrade, metav1.ConditionFalse, "WaitingForWindow", "the window opens in "+wait.String())
 
-	return operator.NotReady("WaitingForWindow", "the window opens in %s", wait).RequeueAfter(wait)
+	return operator.NotReadyf("WaitingForWindow", "the window opens in %s", wait).RequeueAfter(wait)
 }
 
 func untilWindow(window *v1alpha1.Window, now time.Time) (time.Duration, error) {

@@ -36,7 +36,7 @@ func Reconcile(r *operator.Request, upgrade *v1alpha1.K0sUpgrade) *operator.Resu
 	if !found {
 		setProgressing(upgrade, metav1.ConditionFalse, "NoControlNodes", "no ControlNode reports a k0s version")
 
-		return operator.NotReady("NoControlNodes", "no ControlNode reports a k0s version").RequeueAfter(poll)
+		return operator.NotReadyf("NoControlNodes", "no ControlNode reports a k0s version").RequeueAfter(poll)
 	}
 	upgrade.Status.Version = current.String()
 
@@ -71,9 +71,9 @@ func plan(r *operator.Request, upgrade *v1alpha1.K0sUpgrade) *operator.Result {
 		state := planState(existing)
 		setProgressing(upgrade, metav1.ConditionFalse, "PlanFailed", "the autopilot Plan is in state "+state)
 
-		return operator.NotReady("PlanFailed", "the autopilot Plan is in state %s", state)
+		return operator.NotReadyf("PlanFailed", "the autopilot Plan is in state %s", state)
 	case existing != nil && planState(existing) != "Completed" && !failedPlanStates[planState(existing)]:
-		return upgrading(upgrade, operator.NotReady("Upgrading", "the autopilot Plan is in state %q", planState(existing)).RequeueAfter(poll))
+		return upgrading(upgrade, operator.NotReadyf("Upgrading", "the autopilot Plan is in state %q", planState(existing)).RequeueAfter(poll))
 	}
 
 	if held := hold(r, upgrade); held != nil {
@@ -84,7 +84,7 @@ func plan(r *operator.Request, upgrade *v1alpha1.K0sUpgrade) *operator.Result {
 		return upgrading(upgrade, operator.Delete(&autopilot.Plan{Unstructured: *existing}).RequeueAfter(poll))
 	}
 
-	return upgrading(upgrade, operator.Apply(buildPlan(upgrade.Spec)).NotReady("Upgrading", "the autopilot Plan %s was created", desired))
+	return upgrading(upgrade, operator.Apply(buildPlan(upgrade.Spec)).NotReadyf("Upgrading", "the autopilot Plan %s was created", desired))
 }
 
 func upgrading(upgrade *v1alpha1.K0sUpgrade, result *operator.Result) *operator.Result {
@@ -96,7 +96,7 @@ func upgrading(upgrade *v1alpha1.K0sUpgrade, result *operator.Result) *operator.
 func refuse(upgrade *v1alpha1.K0sUpgrade, format string, args ...any) *operator.Result {
 	setProgressing(upgrade, metav1.ConditionFalse, "Refused", fmt.Sprintf(format, args...))
 
-	return operator.NotReady("Refused", format, args...)
+	return operator.NotReadyf("Refused", format, args...)
 }
 
 func setProgressing(upgrade *v1alpha1.K0sUpgrade, status metav1.ConditionStatus, reason, message string) {
