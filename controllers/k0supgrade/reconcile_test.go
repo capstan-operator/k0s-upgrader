@@ -305,3 +305,47 @@ func TestAClusterWithNoControlNodeVersionIsNotReadyAndIsPolled(t *testing.T) {
 		t.Error("requeue = 0, want a requeue")
 	}
 }
+
+func TestAControlPlaneAtTheWantedVersionWithOurPlanStillRunningIsUpgradingWithProgress(t *testing.T) {
+	running := planWithNodes("upgrade-v1.34.3+k0s.0", "SchedulableWait",
+		[]autopilot.NodeStatus{signal("c1", "SignalCompleted")}, []autopilot.NodeStatus{signal("w1", "SignalSent")}, "")
+	upgrade, outcome := reconcile(t, "v1.34.3+k0s.0", controlNode("a", "v1.34.3+k0s.0"), running)
+
+	outcome.AssertNotReady("Upgrading")
+	if upgrade.Status.Progress != "1/2" {
+		t.Errorf("Progress = %q, want 1/2", upgrade.Status.Progress)
+	}
+	if progressingOf(t, upgrade).Status != metav1.ConditionTrue {
+		t.Errorf("Progressing = %s, want True", progressingOf(t, upgrade).Status)
+	}
+	if outcome.RequeueAfter() == 0 {
+		t.Error("want a requeue")
+	}
+}
+
+func TestAControlPlaneAtTheWantedVersionWithOurPlanFaultyReportsTheFault(t *testing.T) {
+	failed := planWithNodes("upgrade-v1.34.3+k0s.0", "ApplyFailed",
+		[]autopilot.NodeStatus{signal("c1", "SignalCompleted")}, []autopilot.NodeStatus{signal("w1", "SignalApplyFailed")}, "")
+	upgrade, outcome := reconcile(t, "v1.34.3+k0s.0", controlNode("a", "v1.34.3+k0s.0"), failed)
+
+	outcome.AssertNotReady("Failed")
+	if upgrade.Status.Progress != "1/2" {
+		t.Errorf("Progress = %q, want 1/2", upgrade.Status.Progress)
+	}
+}
+
+func TestAControlPlaneAtTheWantedVersionWithOurPlanCompletedIsDone(t *testing.T) {
+	done := planWithNodes("upgrade-v1.34.3+k0s.0", "Completed", nil, []autopilot.NodeStatus{signal("w1", "SignalCompleted")}, "")
+	upgrade, outcome := reconcile(t, "v1.34.3+k0s.0", controlNode("a", "v1.34.3+k0s.0"), done)
+
+	outcome.AssertReady("Done")
+	if upgrade.Status.Progress != "" {
+		t.Errorf("Progress = %q, want empty", upgrade.Status.Progress)
+	}
+}
+
+func TestAControlPlaneAtTheWantedVersionIgnoresARunningPlanForAnotherVersion(t *testing.T) {
+	_, outcome := reconcile(t, "v1.34.3+k0s.0", controlNode("a", "v1.34.3+k0s.0"), plan("upgrade-v1.34.1+k0s.0", "SchedulableWait"))
+
+	outcome.AssertReady("Done")
+}

@@ -62,6 +62,11 @@ func Reconcile(r *operator.Request, upgrade *v1alpha1.K0sUpgrade) *operator.Resu
 
 	switch {
 	case want.compare(current) == 0:
+		if unfinished, err := unfinishedPlan(r, upgrade); err != nil {
+			return operator.Fail(err)
+		} else if unfinished != nil {
+			return unfinished
+		}
 		setProgressing(upgrade, metav1.ConditionFalse, reasonDone, "the cluster runs "+current.String())
 
 		return operator.Apply().Keep().Ready(reasonDone, "the cluster runs %s", current)
@@ -74,6 +79,35 @@ func Reconcile(r *operator.Request, upgrade *v1alpha1.K0sUpgrade) *operator.Resu
 	return plan(r, upgrade)
 }
 
+func unfinishedPlan(r *operator.Request, upgrade *v1alpha1.K0sUpgrade) (*operator.Result, error) {
+	existing, err := r.Get[autopilot.Plan](planName)
+	if err != nil {
+		return nil, err
+	}
+	if existing == nil || planVersion(existing) != planID(upgrade.Spec.Version) {
+		return nil, nil
+	}
+
+	return planInFlight(upgrade, existing), nil
+}
+
+func planInFlight(upgrade *v1alpha1.K0sUpgrade, existing *autopilot.Plan) *operator.Result {
+	switch {
+	case isFaulty(existing):
+		upgrade.Status.Progress = progressOf(existing)
+		reason, message := faultOf(existing)
+		setProgressing(upgrade, metav1.ConditionFalse, reason, message)
+
+		return operator.NotReadyf(reason, "%s", message)
+	case planState(existing) != planCompleted:
+		upgrade.Status.Progress = progressOf(existing)
+
+		return upgrading(upgrade, operator.NotReadyf(reasonUpgrading, "the autopilot Plan is in state %q", planState(existing)).RequeueAfter(poll))
+	}
+
+	return nil
+}
+
 func plan(r *operator.Request, upgrade *v1alpha1.K0sUpgrade) *operator.Result {
 	existing, err := r.Get[autopilot.Plan](planName)
 	if err != nil {
@@ -81,17 +115,11 @@ func plan(r *operator.Request, upgrade *v1alpha1.K0sUpgrade) *operator.Result {
 	}
 
 	desired := planID(upgrade.Spec.Version)
-	ours := existing != nil && planVersion(existing) == desired
-	if ours {
-		upgrade.Status.Progress = progressOf(existing)
-	}
-
 	switch {
-	case ours && isFaulty(existing):
-		reason, message := faultOf(existing)
-		setProgressing(upgrade, metav1.ConditionFalse, reason, message)
-
-		return operator.NotReadyf(reason, "%s", message)
+	case existing != nil && planVersion(existing) == desired:
+		if inFlight := planInFlight(upgrade, existing); inFlight != nil {
+			return inFlight
+		}
 	case existing != nil && !isFaulty(existing) && planState(existing) != planCompleted:
 		return upgrading(upgrade, operator.NotReadyf(reasonUpgrading, "the autopilot Plan is in state %q", planState(existing)).RequeueAfter(poll))
 	}
