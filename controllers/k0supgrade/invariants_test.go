@@ -5,88 +5,158 @@ import (
 	"strings"
 	"time"
 
+	"github.com/capstan-operator/capstan"
 	"github.com/capstan-operator/capstan/operatortest"
 
 	"github.com/capstan-operator/k0s-upgrader/api/autopilot"
 	"github.com/capstan-operator/k0s-upgrader/api/v1alpha1"
 )
 
-func violations(w world, upgrade *v1alpha1.K0sUpgrade, outcome *operatortest.Outcome) []string {
-	var found []string
-	report := func(format string, args ...any) { found = append(found, fmt.Sprintf(format, args...)) }
-
-	readiness := outcome.Result.Readiness()
-	ready := readiness != nil && readiness.Ready
-	applied, deleted := len(outcome.Result.Applied()), len(outcome.Result.Deleted())
-
-	if ready && readiness.Reason == "Done" {
-		for _, c := range w.controllers {
-			if c.rank < w.want.rank {
-				report("Ready Done while a control node runs %s and %s is wanted", c.name, w.want.name)
-			}
-		}
-		if w.ourPlanUnfinishedOrFaulty() {
-			report("Ready Done while our Plan is %q", w.plan.Status.State)
-		}
-	}
-
-	if w.planOurs && w.planFaulty() && ready {
-		report("Ready with reason %s while our Plan is %s", readiness.Reason, w.plan.Status.State)
-	}
-
-	if w.planOurs && w.planUnfinished() && !w.planFaulty() && ready {
-		report("Ready with reason %s while our Plan is %s", readiness.Reason, w.plan.Status.State)
-	}
-
-	low := w.lowestController()
-	downgrade := w.want.rank < low.rank
-	kubeletMinor, hasKubelet := w.lowestKubeletMinor()
-	skip := !downgrade && w.want.rank > low.rank && hasKubelet && w.want.minor > kubeletMinor+1
-	if (downgrade || skip) && (applied != 0 || deleted != 0) {
-		report("a downgrade or minor skip applied %d and deleted %d objects", applied, deleted)
-	}
-	if (downgrade || skip) && (readiness == nil || readiness.Reason != "Blocked") {
-		report("a downgrade or minor skip is not reported as Blocked")
-	}
-
-	if applied != 0 && w.planUnfinished() && !w.planFaulty() {
-		report("created a Plan while the Plan %s is %s", w.plan.Spec.ID, w.plan.Status.State)
-	}
-
-	if readiness != nil && readiness.Reason == "Stalled" {
-		if applied != 0 || deleted != 0 {
-			report("Stalled touched the Plan")
-		}
-		if !w.ourPlanUnfinishedOrFaulty() || w.planFaulty() {
-			report("Stalled without an unfinished Plan of ours")
-		}
-		if !strings.HasPrefix(readiness.Message, "no progress for ") {
-			report("Stalled message %q does not say how long", readiness.Message)
-		}
-	}
-
-	if w.planOurs && w.planUnfinished() && !w.planFaulty() && !ready && (applied != 0 || deleted != 0) {
-		report("touched our own unfinished Plan")
-	}
-
-	if w.planOurs && w.planUnfinished() && !downgrade && !skip && upgrade.Status.Progress != progressWanted(w) {
-		report("Progress = %q, want %q", upgrade.Status.Progress, progressWanted(w))
-	}
-
-	if w.planOurs && w.planUnfinished() && !w.planFaulty() && !downgrade && !skip {
-		if outcome.RequeueAfter() == 0 {
-			report("our unfinished Plan is not requeued")
-		}
-		want, decided := stallExpected(w)
-		if decided && (readiness == nil || readiness.Reason != want) {
-			report("our unfinished Plan should be %s, got %+v", want, readiness)
-		}
-	}
-
-	return found
+type observed struct {
+	w                world
+	upgrade          *v1alpha1.K0sUpgrade
+	outcome          *operatortest.Outcome
+	readiness        *operator.Readiness
+	ready            bool
+	applied, deleted int
+	blocked          bool
+	found            []string
 }
 
-func stallExpected(w world) (string, bool) {
+func (o *observed) report(format string, args ...any) {
+	o.found = append(o.found, fmt.Sprintf(format, args...))
+}
+
+func (o *observed) reason() string {
+	if o.readiness == nil {
+		return ""
+	}
+
+	return o.readiness.Reason
+}
+
+func (o *observed) ourActivePlan() bool {
+	return o.w.planOurs && o.w.planUnfinished() && !o.w.planFaulty()
+}
+
+var invariants = []func(*observed){
+	doneOnlyWhenEverythingIsUpgraded,
+	ourFaultyPlanIsNeverReady,
+	ourUnfinishedPlanIsNeverReady,
+	downgradesAndSkipsAreBlockedAndTouchNothing,
+	noPlanIsCreatedOverAnActivePlan,
+	stalledTouchesNothingAndSaysHowLong,
+	ourActivePlanIsLeftAlone,
+	ourUnfinishedPlanShowsProgress,
+	ourActivePlanIsRequeuedAndStalledOnlyWhenOld,
+}
+
+func violations(w world, upgrade *v1alpha1.K0sUpgrade, outcome *operatortest.Outcome) []string {
+	o := &observed{w: w, upgrade: upgrade, outcome: outcome, readiness: outcome.Result.Readiness()}
+	o.ready = o.readiness != nil && o.readiness.Ready
+	o.applied, o.deleted = len(outcome.Result.Applied()), len(outcome.Result.Deleted())
+	o.blocked = isDowngradeOrSkip(w)
+	for _, check := range invariants {
+		check(o)
+	}
+
+	return o.found
+}
+
+func isDowngradeOrSkip(w world) bool {
+	low := w.lowestController()
+	if w.want.rank < low.rank {
+		return true
+	}
+	kubeletMinor, hasKubelet := w.lowestKubeletMinor()
+
+	return w.want.rank > low.rank && hasKubelet && w.want.minor > kubeletMinor+1
+}
+
+func doneOnlyWhenEverythingIsUpgraded(o *observed) {
+	if !o.ready || o.reason() != "Done" {
+		return
+	}
+	for _, c := range o.w.controllers {
+		if c.rank < o.w.want.rank {
+			o.report("Ready Done while a control node runs %s and %s is wanted", c.name, o.w.want.name)
+		}
+	}
+	if o.w.ourPlanUnfinishedOrFaulty() {
+		o.report("Ready Done while our Plan is %q", o.w.plan.Status.State)
+	}
+}
+
+func ourFaultyPlanIsNeverReady(o *observed) {
+	if o.w.planOurs && o.w.planFaulty() && o.ready {
+		o.report("Ready with reason %s while our Plan is %s", o.reason(), o.w.plan.Status.State)
+	}
+}
+
+func ourUnfinishedPlanIsNeverReady(o *observed) {
+	if o.ourActivePlan() && o.ready {
+		o.report("Ready with reason %s while our Plan is %s", o.reason(), o.w.plan.Status.State)
+	}
+}
+
+func downgradesAndSkipsAreBlockedAndTouchNothing(o *observed) {
+	if !o.blocked {
+		return
+	}
+	if o.applied != 0 || o.deleted != 0 {
+		o.report("a downgrade or minor skip applied %d and deleted %d objects", o.applied, o.deleted)
+	}
+	if o.reason() != "Blocked" {
+		o.report("a downgrade or minor skip is not reported as Blocked")
+	}
+}
+
+func noPlanIsCreatedOverAnActivePlan(o *observed) {
+	if o.applied != 0 && o.w.planUnfinished() && !o.w.planFaulty() {
+		o.report("created a Plan while the Plan %s is %s", o.w.plan.Spec.ID, o.w.plan.Status.State)
+	}
+}
+
+func stalledTouchesNothingAndSaysHowLong(o *observed) {
+	if o.reason() != "Stalled" {
+		return
+	}
+	if o.applied != 0 || o.deleted != 0 {
+		o.report("Stalled touched the Plan")
+	}
+	if !o.w.ourPlanUnfinishedOrFaulty() || o.w.planFaulty() {
+		o.report("Stalled without an unfinished Plan of ours")
+	}
+	if !strings.HasPrefix(o.readiness.Message, "no progress for ") {
+		o.report("Stalled message %q does not say how long", o.readiness.Message)
+	}
+}
+
+func ourActivePlanIsLeftAlone(o *observed) {
+	if o.ourActivePlan() && !o.ready && (o.applied != 0 || o.deleted != 0) {
+		o.report("touched our own unfinished Plan")
+	}
+}
+
+func ourUnfinishedPlanShowsProgress(o *observed) {
+	if o.w.planOurs && o.w.planUnfinished() && !o.blocked && o.upgrade.Status.Progress != progressWanted(o.w) {
+		o.report("Progress = %q, want %q", o.upgrade.Status.Progress, progressWanted(o.w))
+	}
+}
+
+func ourActivePlanIsRequeuedAndStalledOnlyWhenOld(o *observed) {
+	if !o.ourActivePlan() || o.blocked {
+		return
+	}
+	if o.outcome.RequeueAfter() == 0 {
+		o.report("our unfinished Plan is not requeued")
+	}
+	if want := stallExpected(o.w); o.reason() != want {
+		o.report("our unfinished Plan should be %s, got %+v", want, o.readiness)
+	}
+}
+
+func stallExpected(w world) string {
 	var newest time.Time
 	pending := false
 	for _, command := range w.plan.Status.Commands {
@@ -94,20 +164,20 @@ func stallExpected(w world) (string, bool) {
 			continue
 		}
 		for _, node := range append(append([]autopilot.NodeStatus{}, command.K0sUpdate.Controllers...), command.K0sUpdate.Workers...) {
-			if node.LastUpdatedTimestamp.Time.After(newest) {
+			if node.LastUpdatedTimestamp.After(newest) {
 				newest = node.LastUpdatedTimestamp.Time
 			}
 			pending = pending || node.State != "SignalCompleted"
 		}
 	}
 	if newest.IsZero() || !pending {
-		return "Upgrading", true
+		return "Upgrading"
 	}
 	if w.now.Sub(newest) > 30*time.Minute {
-		return "Stalled", true
+		return "Stalled"
 	}
 
-	return "Upgrading", true
+	return "Upgrading"
 }
 
 func progressWanted(w world) string {

@@ -14,7 +14,7 @@ func stallOf(plan *autopilot.Plan, now time.Time) string {
 	nodes := planNodes(plan)
 	var newest time.Time
 	for _, node := range nodes {
-		if node.LastUpdatedTimestamp.Time.After(newest) {
+		if node.LastUpdatedTimestamp.After(newest) {
 			newest = node.LastUpdatedTimestamp.Time
 		}
 	}
