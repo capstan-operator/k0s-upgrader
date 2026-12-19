@@ -2,6 +2,7 @@
 package autopilot
 
 import (
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
@@ -102,6 +103,7 @@ type K0sUpdateStatus struct {
 
 // NodeStatus is the state of one node of a step.
 type NodeStatus struct {
-	Name  string `json:"name,omitempty"`
-	State string `json:"state,omitempty"`
+	Name                 string      `json:"name,omitempty"`
+	State                string      `json:"state,omitempty"`
+	LastUpdatedTimestamp metav1.Time `json:"lastUpdatedTimestamp,omitzero"`
 }

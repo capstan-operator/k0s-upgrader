@@ -10,6 +10,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/capstan-operator/capstan"
+	"github.com/capstan-operator/capstan/date"
 
 	"github.com/capstan-operator/k0s-upgrader/api/autopilot"
 	"github.com/capstan-operator/k0s-upgrader/api/v1alpha1"
@@ -27,6 +28,7 @@ const (
 	reasonScheduled     = "Scheduled"
 	reasonPaused        = "Paused"
 	reasonUpgrading     = "Upgrading"
+	reasonStalled       = "Stalled"
 	reasonFailed        = "Failed"
 	reasonBlocked       = "Blocked"
 	reasonMisconfigured = "Misconfigured"
@@ -88,10 +90,10 @@ func unfinishedPlan(r *operator.Request, upgrade *v1alpha1.K0sUpgrade) (*operato
 		return nil, nil
 	}
 
-	return planInFlight(upgrade, existing), nil
+	return planInFlight(r, upgrade, existing), nil
 }
 
-func planInFlight(upgrade *v1alpha1.K0sUpgrade, existing *autopilot.Plan) *operator.Result {
+func planInFlight(r *operator.Request, upgrade *v1alpha1.K0sUpgrade, existing *autopilot.Plan) *operator.Result {
 	switch {
 	case isFaulty(existing):
 		upgrade.Status.Progress = progressOf(existing)
@@ -101,6 +103,11 @@ func planInFlight(upgrade *v1alpha1.K0sUpgrade, existing *autopilot.Plan) *opera
 		return operator.NotReadyf(reason, "%s", message)
 	case planState(existing) != planCompleted:
 		upgrade.Status.Progress = progressOf(existing)
+		if message := stallOf(existing, date.Now(r)); message != "" {
+			setProgressing(upgrade, metav1.ConditionTrue, reasonStalled, message)
+
+			return operator.NotReadyf(reasonStalled, "%s", message).RequeueAfter(poll)
+		}
 
 		return upgrading(upgrade, operator.NotReadyf(reasonUpgrading, "the autopilot Plan is in state %q", planState(existing)).RequeueAfter(poll))
 	}
@@ -117,7 +124,7 @@ func plan(r *operator.Request, upgrade *v1alpha1.K0sUpgrade) *operator.Result {
 	desired := planID(upgrade.Spec.Version)
 	switch {
 	case existing != nil && planVersion(existing) == desired:
-		if inFlight := planInFlight(upgrade, existing); inFlight != nil {
+		if inFlight := planInFlight(r, upgrade, existing); inFlight != nil {
 			return inFlight
 		}
 	case existing != nil && !isFaulty(existing) && planState(existing) != planCompleted:
