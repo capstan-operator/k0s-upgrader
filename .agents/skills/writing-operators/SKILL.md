@@ -26,7 +26,7 @@ Start with `<framework>/docs/documentation.md` for the table of contents, or ope
 | Why an object is not ready | `debugging.md` |
 | Testing | `testing.md` |
 | Try an object by hand | `trying.md` |
-| Format and lint | `formatting.md` |
+| Format, lint and vet | `formatting.md`, `vet.md` |
 | Run, deploy, upgrade | `development.md`, `deployment.md`, `upgrading.md` |
 | Generated files | `scaffold/` |
 
@@ -75,16 +75,26 @@ A kind that a controller names and that is missing from `Resources` fails at boo
 - Rules go in `Rules()`. The API server enforces them and the compiler checks the field names.
 
 ```go
+type PostgresSpec struct {
+    Version         string `json:"version,omitempty"`
+    Replicas        int32  `json:"replicas,omitempty"`
+    Host            string `json:"host"`
+    ExporterVersion string `json:"exporterVersion,omitempty"`
+}
+
 func (s *PostgresSpec) Rules() schema.Rules {
     return schema.For(s,
         schema.Field(&s.Version, schema.In("16", "17"), schema.Default("17"), schema.Immutable()),
         schema.Field(&s.Replicas, schema.Min(1), schema.Max(3), schema.Default(1)),
         schema.Field(&s.Host, schema.Required(), schema.Pattern(`^[a-z0-9.-]+$`)),
+        schema.Field(&s.ExporterVersion, schema.Semver().RequireVPrefix().NoPrerelease()),
         schema.CEL("self.replicas <= 1 || self.version == '17'", "replicas need version 17"),
     )
 }
 ```
 
+- For a version field use `schema.Semver()`. Use `schema.Pattern` only for a shape `Semver` cannot express. `Semver()` takes `RequireVPrefix()`, `NoPrerelease()`, `NoBuild()` and `Prerelease(re)`, and works on a string field only.
+- A field has one pattern rule. `Pattern` and `Semver` on one field, in any mix, fail `capstan build` and the tests.
 - `schema.Each(&s.Blocks, func(b *Block) schema.Rules {...})` gives rules to list items.
 - A nested struct gets its own `Rules()`. `build` calls it wherever the type is used.
 - `schema.Deprecated("use spec.volume.size")` marks a field you are replacing. Add the new field, read both, remove the old one in the next version.
@@ -130,7 +140,7 @@ func Reconcile(r *operator.Request, pg *v1.Postgres) *operator.Result {
 
 - `Apply` sets the owner reference, fills the name, the namespace and the standard labels, prunes the owned objects it does not list, and writes `Ready` from the rollout.
 - Build objects in small functions, one file each. Leave out a field that someone else manages, such as `replicas` under an HPA: `Apply` uses server-side apply.
-- Write the status by setting fields on the subject. There is no `UpdateStatus()`.
+- Write the status by setting fields on the subject. There is no `UpdateStatus()`. The framework writes the status, and `build` grants `<resource>/status`, only for kinds in `Options.Resources`. A built-in subject such as `*appsv1.Deployment` or a kind in `Requires` keeps the status its own controller writes: put `Ready` on a resource of your own.
 - `operator.Labels(pg)` gives the selector labels.
 - An optional part is a plain `if` on the result before it returns.
 
@@ -141,10 +151,10 @@ func Reconcile(r *operator.Request, pg *v1.Postgres) *operator.Result {
 | Require an object the spec points to | `r.Require[T](name)`, missing sets `Ready` false and runs again when it appears |
 | Read across namespaces | `r.Get[T](name, operator.In(ns))` |
 | Read every namespace | `r.List[T](labels, operator.InAllNamespaces())`: `List`, `ListBy` and `ListKind` read every watched namespace, `Get` refuses it |
-| Not ready on purpose | `operator.NotReady("Reason", err)` or `operator.NotReadyf("Reason", "format %s", arg)` |
+| Not ready on purpose | `operator.NotReady("Reason", err)` retries with backoff. `operator.NotReady("Reason", "format %s", arg)` waits for a change |
 | Unexpected failure | `operator.Fail(err)` |
 | Override `Ready` | `result.Ready("Reason", "format")` |
-| Patch objects you do not own | `result.Patch(objs...)` or `operator.Patch(objs...)` |
+| Patch objects you do not own | `result.Patch(objs...)` or `operator.Patch(objs...)`. Each subject patches with its own field manager, so two subjects keep each other's keys |
 | Keep unlisted objects | `result.Keep()` |
 | Come back later, change nothing | `operator.RequeueAfter(d)` |
 | Object that outlives the subject | `operator.ApplyDetached(obj)` |
@@ -200,7 +210,7 @@ Design from the call site. Say the behavior in one sentence, write the call you 
 
 | Part | Here | Example |
 | --- | --- | --- |
-| Subject | The result constructor | `operator.Apply(...)`, `operator.NotReady(reason, err)`, `operator.NotReadyf(reason, format, args...)`, `operator.Fail(err)` |
+| Subject | The result constructor | `operator.Apply(...)`, `operator.NotReady(reason, errOrFormat, args...)`, `operator.Fail(err)` |
 | Refiners | Methods on `*operator.Result`, no side effects | `.Ready(...)`, `.Patch(...)`, `.Keep()`, `.RequeueAfter(d)` |
 | Terminal | The framework, after the handler returns | Writes, prunes, status, events |
 | Predicate | A named function or method returning `bool` | `isRunning(machine)`, `pg.Spec.HasPasswordSecret()` |
@@ -220,7 +230,7 @@ Use each word with one meaning in the whole project.
 | `Owns`, `Reads`, `Watches`, `Patches` | What a controller declares |
 | `Apply`, `Patch`, `Keep` | What a result writes |
 | `Require` | Read an object, or stop as not ready |
-| `NotReady`, `NotReadyf`, `Fail` | The outcome |
+| `NotReady`, `Fail` | The outcome |
 | `Is`, `Has`, `Can` | Predicates |
 | `Of` | Build a value from parts: `operator.KindOf(...)` |
 | `With`, `Without` | Optional extras, test options |
@@ -278,5 +288,5 @@ Methods can declare type parameters, so typed getters read well: `r.Owned[appsv1
 ### Before you finish
 
 - Never write a manifest by hand to try a kind. Run `capstan apply <Kind> <name> --set field=value`: it checks the rules, applies the object and waits for `Ready`. Use `--save samples` for objects to commit. See `trying.md`.
-- After a change run `capstan fmt`, `capstan test` and `capstan build --out=deploy`. `capstan fmt` runs `go fix` and `golangci-lint` with the `.golangci.yml` of the project. CI runs the same checks, so fix every finding.
+- After a change run `capstan fmt`, `capstan vet`, `capstan test` and `capstan build --out=deploy`. `capstan vet` reports a client write, `time.Now`, a `go` statement or a printed Secret value inside a handler. `capstan fmt` runs `go fix` and `golangci-lint` with the `.golangci.yml` of the project. CI runs the same checks, so fix every finding.
 - Read the call sites you wrote aloud. Each should name its subject, its refiners and its outcome, with no filler words.
