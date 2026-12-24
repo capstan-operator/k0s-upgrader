@@ -5,7 +5,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/capstan-operator/capstan"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	"github.com/capstan-operator/capstan/operatortest"
 
 	"github.com/capstan-operator/k0s-upgrader/api/autopilot"
@@ -16,7 +17,7 @@ type observed struct {
 	w                world
 	upgrade          *v1alpha1.K0sUpgrade
 	outcome          *operatortest.Outcome
-	readiness        *operator.Readiness
+	readiness        *metav1.Condition
 	ready            bool
 	applied, deleted int
 	blocked          bool
@@ -53,7 +54,7 @@ var invariants = []func(*observed){
 
 func violations(w world, upgrade *v1alpha1.K0sUpgrade, outcome *operatortest.Outcome) []string {
 	o := &observed{w: w, upgrade: upgrade, outcome: outcome, readiness: outcome.Result.Readiness()}
-	o.ready = o.readiness != nil && o.readiness.Ready
+	o.ready = o.readiness != nil && o.readiness.Status == metav1.ConditionTrue
 	o.applied, o.deleted = len(outcome.Result.Applied()), len(outcome.Result.Deleted())
 	o.blocked = isDowngradeOrSkip(w)
 	for _, check := range invariants {

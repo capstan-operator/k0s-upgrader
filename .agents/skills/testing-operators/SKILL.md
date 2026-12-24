@@ -59,14 +59,14 @@ if got := len(outcome.Result.Applied()); got != 3 {
 
 | Option | Use |
 | --- | --- |
-| `WithOwned(objs...)` | Objects that already exist for the subject |
-| `WithObjects(objs...)` | Other objects the reconcile reads |
+| `WithOwned(objs...)` | Objects that already exist for the subject. `Reconcile` only |
+| `WithObjects(objs...)` | Other objects the reconcile reads. `Reconcile` only |
 | `WithServices(&services.Services{...})` | The services the handler reads with `services.From(r)` |
 | `WithHTTP(client)` | An HTTP client for the run |
 | `WithNow(t)` | A fixed clock |
 | `WithExec(command, output)` | A canned answer for `r.Exec` |
 
-`Outcome` has `Applied[T](name)`, `Patched[T](name)`, `Pruned[T]()`, `RequeueAfter()`, `Released()`, `Events()`, `AssertReady(reason)` and `AssertNotReady(reason)`. Use the two asserts instead of reading `Result.Readiness()` field by field: `outcome.AssertNotReady(postgres.ReasonPaused)`. Call a webhook handler directly with `operator.NewRequest(obj).Reading(objs...)`.
+`Outcome` has `Applied[T](name)`, `Patched[T](name)`, `Pruned[T]()`, `RequeueAfter()`, `Released()`, `Events()`, `AssertReady(reason)` and `AssertNotReady(reason)`. `Result.Readiness()` returns a `*metav1.Condition`. Use the two asserts instead of reading `Result.Readiness()` field by field: `outcome.AssertNotReady(postgres.ReasonPaused)`. `operatortest.Reconcile` takes `operatortest.ReconcileOption` and `operatortest.New` takes `operatortest.Option`, so the compiler refuses an option the function would ignore. `Env`, `WithServices`, `WithContext`, `WithHTTP`, `WithNow`, `WithExec` and `WithLogs` fit both. `Timeout`, `WithMember` and `WithExtraNamespace` fit `New` only. A helper that forwards options to `Reconcile` takes `...operatortest.ReconcileOption`. Call a webhook handler directly with `operator.NewRequest(obj).Reading(objs...)`.
 
 ## 3. Feature Tests Against a Test API Server
 
@@ -100,7 +100,7 @@ cluster.AssertThat[appsv1.StatefulSet]("orders", "2 replicas", func(s *appsv1.St
 | Pod commands | `Pod("postgres-0").Answers("pg_isready", "accepting connections")` |
 | Outside systems | `http, fake := operatortest.HTTP(t)`, then `fake.Respond(...)` and `fake.AssertSentCount(1)` |
 
-Assertions poll until the state holds or the timeout ends. Never sleep. To wait until the operator saw a spec change before you change something else, use `AssertReconciled[T](name)`. Raise the timeout with `operatortest.Timeout(d)`.
+Assertions poll until the state holds or the timeout ends. Never sleep. To wait until the operator saw a spec change before you change something else, use `AssertReconciled[T](name)`. Raise the timeout with `operatortest.Timeout(d)`, an option of `operatortest.New`. Create the objects a feature test reads with `cluster.Create`, not an option. A member cluster has the same calls: `cluster.Member(name).Create(obj)`.
 
 ## 4. Services in a Test
 

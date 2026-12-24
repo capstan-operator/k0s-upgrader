@@ -16,7 +16,7 @@ func hold(r *operator.Request, upgrade *v1alpha1.K0sUpgrade) *operator.Result {
 	if upgrade.Spec.Paused {
 		setProgressing(upgrade, metav1.ConditionFalse, reasonPaused, "the upgrade is paused")
 
-		return operator.NotReadyf(reasonPaused, "the upgrade is paused")
+		return operator.NotReady(reasonPaused, "the upgrade is paused")
 	}
 
 	if upgrade.Spec.Window == nil {
@@ -36,7 +36,7 @@ func hold(r *operator.Request, upgrade *v1alpha1.K0sUpgrade) *operator.Result {
 	message := fmt.Sprintf("starts at %s %s", start.Format("15:04"), start.Location())
 	setProgressing(upgrade, metav1.ConditionFalse, reasonScheduled, message)
 
-	return operator.NotReadyf(reasonScheduled, "%s", message).RequeueAfter(wait)
+	return operator.NotReady(reasonScheduled, "%s", message).RequeueAfter(wait)
 }
 
 func untilWindow(window *v1alpha1.Window, now time.Time) (time.Duration, time.Time, error) {

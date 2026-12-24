@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/capstan-operator/capstan/operatortest"
@@ -169,7 +170,7 @@ func run(t *testing.T, f *fakeAutopilot, want release, steps int, every time.Dur
 		readiness := outcome.Result.Readiness()
 		j.reasons = append(j.reasons, readiness.Reason)
 		j.last, j.message = outcome, readiness.Message
-		if readiness.Ready || readiness.Reason == "Failed" || readiness.Reason == "Stalled" {
+		if readiness.Status == metav1.ConditionTrue || readiness.Reason == "Failed" || readiness.Reason == "Stalled" {
 			return j
 		}
 		f.accept(outcome)

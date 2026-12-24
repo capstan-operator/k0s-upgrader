@@ -53,7 +53,7 @@ func Reconcile(r *operator.Request, upgrade *v1alpha1.K0sUpgrade) *operator.Resu
 	if !found {
 		setProgressing(upgrade, metav1.ConditionFalse, reasonUnknown, noControlNodes)
 
-		return operator.NotReadyf(reasonUnknown, noControlNodes).RequeueAfter(poll)
+		return operator.NotReady(reasonUnknown, noControlNodes).RequeueAfter(poll)
 	}
 	upgrade.Status.Version = current.String()
 
@@ -100,16 +100,16 @@ func planInFlight(r *operator.Request, upgrade *v1alpha1.K0sUpgrade, existing *a
 		reason, message := faultOf(existing)
 		setProgressing(upgrade, metav1.ConditionFalse, reason, message)
 
-		return operator.NotReadyf(reason, "%s", message)
+		return operator.NotReady(reason, "%s", message)
 	case planState(existing) != planCompleted:
 		upgrade.Status.Progress = progressOf(existing)
 		if message := stallOf(existing, date.Now(r)); message != "" {
 			setProgressing(upgrade, metav1.ConditionTrue, reasonStalled, message)
 
-			return operator.NotReadyf(reasonStalled, "%s", message).RequeueAfter(poll)
+			return operator.NotReady(reasonStalled, "%s", message).RequeueAfter(poll)
 		}
 
-		return upgrading(upgrade, operator.NotReadyf(reasonUpgrading, "the autopilot Plan is in state %q", planState(existing)).RequeueAfter(poll))
+		return upgrading(upgrade, operator.NotReady(reasonUpgrading, "the autopilot Plan is in state %q", planState(existing)).RequeueAfter(poll))
 	}
 
 	return nil
@@ -128,7 +128,7 @@ func plan(r *operator.Request, upgrade *v1alpha1.K0sUpgrade) *operator.Result {
 			return inFlight
 		}
 	case existing != nil && !isFaulty(existing) && planState(existing) != planCompleted:
-		return upgrading(upgrade, operator.NotReadyf(reasonUpgrading, "the autopilot Plan is in state %q", planState(existing)).RequeueAfter(poll))
+		return upgrading(upgrade, operator.NotReady(reasonUpgrading, "the autopilot Plan is in state %q", planState(existing)).RequeueAfter(poll))
 	}
 
 	upgrade.Status.Progress = ""
@@ -141,7 +141,7 @@ func plan(r *operator.Request, upgrade *v1alpha1.K0sUpgrade) *operator.Result {
 		return upgrading(upgrade, operator.Delete(existing).RequeueAfter(poll))
 	}
 
-	return upgrading(upgrade, operator.Apply(buildPlan(upgrade.Spec)).NotReadyf("Upgrading", "the autopilot Plan %s was created", desired))
+	return upgrading(upgrade, operator.Apply(buildPlan(upgrade.Spec)).NotReady("Upgrading", "the autopilot Plan %s was created", desired))
 }
 
 func upgrading(upgrade *v1alpha1.K0sUpgrade, result *operator.Result) *operator.Result {
@@ -153,7 +153,7 @@ func upgrading(upgrade *v1alpha1.K0sUpgrade, result *operator.Result) *operator.
 func block(upgrade *v1alpha1.K0sUpgrade, format string, args ...any) *operator.Result {
 	setProgressing(upgrade, metav1.ConditionFalse, reasonBlocked, fmt.Sprintf(format, args...))
 
-	return operator.NotReadyf(reasonBlocked, format, args...)
+	return operator.NotReady(reasonBlocked, format, args...)
 }
 
 func setProgressing(upgrade *v1alpha1.K0sUpgrade, status metav1.ConditionStatus, reason, message string) {
