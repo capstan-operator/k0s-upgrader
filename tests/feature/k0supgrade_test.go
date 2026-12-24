@@ -13,7 +13,7 @@ import (
 func TestAVersionThatIsNotAK0sVersionIsRejectedByTheAPIServer(t *testing.T) {
 	cluster := tests.New(t)
 
-	for _, version := range []string{"1.34.3+k0s.0", "v1.34.3", "v1.34.3+k0s", "v1.34.3-rc1+k0s.0", ""} {
+	for _, version := range []string{"1.34.3+k0s.0", "v1.34.3", "v1.34.3+k0s", "v1.34.3-rc1+k0s.0", "v1.30.2", "v1.30.2+foo", "v1.30.2-rc.1+k0s.0", "v01.30.2+k0s.0", ""} {
 		cluster.AssertCreateRejected(factory.K0sUpgrade(func(u *v1alpha1.K0sUpgrade) { u.Spec.Version = version }), "version")
 	}
 }
@@ -21,7 +21,7 @@ func TestAVersionThatIsNotAK0sVersionIsRejectedByTheAPIServer(t *testing.T) {
 func TestAK0sVersionWithABuildNumberIsAccepted(t *testing.T) {
 	cluster := tests.New(t)
 
-	cluster.Create(factory.K0sUpgrade())
+	cluster.Create(factory.K0sUpgrade(func(u *v1alpha1.K0sUpgrade) { u.Spec.Version = "v1.34.3+k0s.12" }))
 
 	cluster.AssertExists[v1alpha1.K0sUpgrade]("cluster")
 }

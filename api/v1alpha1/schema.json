@@ -201,7 +201,7 @@
                     },
                     "version": {
                       "description": "Version is the k0s version to run, such as v1.34.3+k0s.0.",
-                      "pattern": "^v\\d+\\.\\d+\\.\\d+\\+k0s\\.\\d+$",
+                      "pattern": "^v(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\+(?:k0s\\.[0-9]+)$",
                       "type": "string"
                     },
                     "window": {

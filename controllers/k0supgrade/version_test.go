@@ -1,6 +1,11 @@
 package k0supgrade
 
-import "testing"
+import (
+	"encoding/json"
+	"os"
+	"regexp"
+	"testing"
+)
 
 func TestVersionsCompareByMajorMinorPatchThenNumericBuild(t *testing.T) {
 	cases := []struct {
@@ -66,4 +71,64 @@ func mustParse(t *testing.T, s string) version {
 	}
 
 	return v
+}
+
+func TestEveryVersionTheCRDAcceptsParses(t *testing.T) {
+	raw, err := os.ReadFile("../../api/v1alpha1/schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var crd struct {
+		Pattern string `json:"pattern"`
+	}
+	if err := json.Unmarshal(extractVersionField(t, raw), &crd); err != nil {
+		t.Fatal(err)
+	}
+	rule := regexp.MustCompile(crd.Pattern)
+
+	for _, s := range []string{"v1.34.3+k0s.12", "v1.30.2+k0s.0", "v0.0.1+k0s.7", "v10.20.30+k0s.100"} {
+		if !rule.MatchString(s) {
+			t.Fatalf("the CRD pattern refuses %q", s)
+		}
+		mustParse(t, s)
+	}
+}
+
+func extractVersionField(t *testing.T, raw []byte) []byte {
+	t.Helper()
+	var doc any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	found := findKey(doc, "version")
+	out, err := json.Marshal(found)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return out
+}
+
+func findKey(node any, key string) any {
+	switch n := node.(type) {
+	case map[string]any:
+		if v, ok := n[key].(map[string]any); ok {
+			if _, has := v["pattern"]; has {
+				return v
+			}
+		}
+		for _, child := range n {
+			if r := findKey(child, key); r != nil {
+				return r
+			}
+		}
+	case []any:
+		for _, child := range n {
+			if r := findKey(child, key); r != nil {
+				return r
+			}
+		}
+	}
+
+	return nil
 }

@@ -93,7 +93,7 @@ func (s *PostgresSpec) Rules() schema.Rules {
 }
 ```
 
-- For a version field use `schema.Semver()`. Use `schema.Pattern` only for a shape `Semver` cannot express. `Semver()` takes `RequireVPrefix()`, `NoPrerelease()`, `NoBuild()` and `Prerelease(re)`, and works on a string field only.
+- For a version field use `schema.Semver()`. Use `schema.Pattern` only for a shape `Semver` cannot express. `Semver()` takes `RequireVPrefix()`, `NoPrerelease()`, `NoBuild()`, `Prerelease(re)` and `Build(re)`. `Build(re)` requires a build part after `+` that matches re: `schema.Semver().RequireVPrefix().NoPrerelease().Build(`k0s\.[0-9]+`)` accepts only `v1.30.2+k0s.0`. `NoBuild()` and `Build(re)` together fail the build. `Semver()` works on a string field only.
 - A field has one pattern rule. `Pattern` and `Semver` on one field, in any mix, fail `capstan build` and the tests.
 - `schema.Each(&s.Blocks, func(b *Block) schema.Rules {...})` gives rules to list items.
 - A nested struct gets its own `Rules()`. `build` calls it wherever the type is used.
