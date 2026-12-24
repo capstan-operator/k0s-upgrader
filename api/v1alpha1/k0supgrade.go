@@ -125,7 +125,7 @@ type K0sUpgradeStatus struct {
 
 func (s *K0sUpgradeSpec) Rules() schema.Rules {
 	return schema.For(s,
-		schema.Field(&s.Version, schema.Required(), schema.Pattern(VersionPattern)),
+		schema.Field(&s.Version, schema.Required(), schema.Semver().RequireVPrefix().NoPrerelease().Build(`k0s\.[0-9]+`)),
 		schema.Field(&s.Paused, schema.Default(false)),
 	)
 }
