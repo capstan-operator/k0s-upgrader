@@ -116,6 +116,14 @@ Renovate can bump `spec.version` when k0s releases:
 
 ## Develop
 
+Install [mise](https://mise.jdx.dev/), then run:
+
+```sh
+mise install
+```
+
+This installs Go, golangci-lint, pre-commit, helm, kubeconform, yq and jq, and sets up the git hooks. Commits run the format, vet, tidy and lint checks. Pushes run the tests, then the chart checks.
+
 ```bash
 capstan test
 capstan build --out=deploy
